@@ -2078,18 +2078,18 @@ squareName(move.toFile, move.toRank) local notation
 
 end
 
--- Claude 5.1 Gemini Edition Engine (v5.1)
+-- Claude 6 Gemini Edition Engine (v6.0)
 -- ============================================================================
 local Claude1 = (function()
 --[[
-	CLAUDE 5.1 GEMINI EDITION - self-contained chess engine (pure Lua/Luau, no external APIs)
+	CLAUDE 6 GEMINI EDITION - self-contained chess engine (pure Lua/Luau, no external APIs)
 
-	Board        10x12 mailbox, incremental material/PST + Zobrist hashing
+	Board        10x12 mailbox, incremental material/PST + Zobrist hashing, precomputed coordinate tables
 	Moves        pseudo-legal generation + make/unmake legality filter, castling, en passant, promotions
 	Search       iterative deepening, PVS, 512K transposition table, null-move pruning, reverse futility,
-	             futility + late-move pruning, late-move reductions, razoring, improving & history LMR,
-	             check extensions, killer + countermove + history ordering, SEE captures, MultiPV
-	Evaluation   tapered material + piece-square tables, pawn structure, bishop outposts, doubled rooks,
+	             futility + late-move pruning, late-move reductions, razoring, ProbCut, history leaf pruning,
+	             improving & history LMR, check extensions, killer + countermove + history ordering, SEE captures, MultiPV
+	Evaluation   tapered material + piece-square tables, 32K incremental pawn hash, bishop outposts, doubled rooks,
 	             rook behind passed pawn, mobility, king safety, bishop pair, rook files, 7th rank
 	Styles       Normal / Aggressive / Defensive / Passive + 9 GM/Gambit personalities
 
@@ -2101,7 +2101,7 @@ local Claude1 = (function()
 			opts.multiPV      number of lines to return    default 3
 			opts.style        "Normal"|"Aggressive"|"Defensive"|"Passive"
 			opts.yield        function called regularly so the host can stay responsive
-			opts.yieldEvery   seconds between yield calls   default 0.022
+			opts.yieldEvery   seconds between yield calls   default 0.032
 			opts.cancel       function -> true to abort
 			opts.onProgress   function(result) after every completed depth
 			opts.minDepth     minimum depth to finish before the time limit may stop the search (default 1)
@@ -2113,8 +2113,8 @@ local Claude1 = (function()
 ]]
 
 local Claude1 = {}
-Claude1.NAME = "Claude 5.1 Gemini Edition"
-Claude1.VERSION = "5.1"
+Claude1.NAME = "Claude 6 Gemini Edition"
+Claude1.VERSION = "6.0"
 Claude1.STYLES = { "Normal", "Aggressive", "Defensive", "Passive" }
 
 local floor = math.floor
@@ -2248,6 +2248,7 @@ for p = 1, 14 do
 	end
 end
 local SQ64 = {} -- mailbox square -> 1..64 (a1 = 1)
+local PRE = { R = {}, F = {}, ODD = {}, CDIST = {} } -- precomputed mailbox coordinate lookups
 local function sqOf(r, f)
 	return 22 + r * 10 + f
 end
@@ -2255,6 +2256,10 @@ for r = 0, 7 do
 	for f = 0, 7 do
 		local sq = sqOf(r, f)
 		SQ64[sq] = r * 8 + f + 1
+		PRE.R[sq] = r
+		PRE.F[sq] = f
+		PRE.ODD[sq] = (r + f) % 2
+		PRE.CDIST[sq] = ((r <= 3) and (3 - r) or (r - 4)) + ((f <= 3) and (3 - f) or (f - 4))
 		for t = 1, 6 do
 			local whiteRow = (7 - r) * 8 + f + 1
 			local blackRow = r * 8 + f + 1
@@ -2363,12 +2368,22 @@ local posH1, posH2 = {}, {}
 local uCapt, uCastle, uEp, uHalf, uH1, uH2, uMg, uEg, uPh, uK1, uK2 = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 local uN1, uN2 = {}, {}
 local uQ1, uQ2 = {}, {}
+local PH = {
+	SIZE = 32768, h1 = 0, h2 = 0,
+	KEY = {}, WCNT = {}, BCNT = {}, WMIN = {}, BMAX = {},
+	PAWNS = {}, PW = {}, PB = {}, WC0 = {}, WC1 = {}, BC0 = {}, BC1 = {},
+	SMG = {}, SEG = {}, ADV = {}, U1 = {}, U2 = {}, TMPW = {}, TMPB = {},
+}
+for i = 1, PH.SIZE do
+	PH.KEY[i] = -1
+end
 for i = 1, 1024 do
 	posH1[i], posH2[i] = 0, 0
 	uCapt[i], uCastle[i], uEp[i], uHalf[i] = 0, 0, 0, 0
 	uH1[i], uH2[i], uMg[i], uEg[i], uPh[i], uK1[i], uK2[i] = 0, 0, 0, 0, 0, 0, 0
 	uN1[i], uN2[i] = 0, 0
 	uQ1[i], uQ2[i] = 0, 0
+	PH.U1[i], PH.U2[i] = 0, 0
 end
 
 ------------------------------------------------------------------------------------------------
@@ -2480,7 +2495,7 @@ local function generate(list, caps)
 	for li = 1, PLNUM[us] do
 		do
 			local sq = plist[li]
-			local r = (sq - 22) // 10
+			local r = PRE.R[sq]
 			local p = board[sq]
 			if p ~= 0 and PCOL[p] == us then
 				local t = PTYPE[p]
@@ -2659,6 +2674,7 @@ local function makeMove(m, inChk)
 	uK1[s0], uK2[s0] = kingSq1, kingSq2
 	uN1[s0], uN2[s0] = npm1, npm2
 	uQ1[s0], uQ2[s0] = qsq1, qsq2
+	PH.U1[s0], PH.U2[s0] = PH.h1, PH.h2
 
 	local nh1, nh2 = h1, h2
 	local nmg, neg, nph = mgS, egS, phase
@@ -2666,6 +2682,10 @@ local function makeMove(m, inChk)
 	-- lift the moving piece
 	nh1 = bxor(nh1, Z1[p * 128 + from])
 	nh2 = bxor(nh2, Z2[p * 128 + from])
+	if p == 1 or p == 9 then
+		PH.h1 = bxor(PH.h1, Z1[p * 128 + from])
+		PH.h2 = bxor(PH.h2, Z2[p * 128 + from])
+	end
 	nmg = nmg - PSTMG[p][from]
 	neg = neg - PSTEG[p][from]
 	board[from] = 0
@@ -2686,6 +2706,10 @@ local function makeMove(m, inChk)
 		end
 		nh1 = bxor(nh1, Z1[captured * 128 + capSq])
 		nh2 = bxor(nh2, Z2[captured * 128 + capSq])
+		if captured == 1 or captured == 9 then
+			PH.h1 = bxor(PH.h1, Z1[captured * 128 + capSq])
+			PH.h2 = bxor(PH.h2, Z2[captured * 128 + capSq])
+		end
 		nmg = nmg - PSTMG[captured][capSq]
 		neg = neg - PSTEG[captured][capSq]
 	elseif captured ~= 0 then
@@ -2701,6 +2725,10 @@ local function makeMove(m, inChk)
 		end
 		nh1 = bxor(nh1, Z1[captured * 128 + to])
 		nh2 = bxor(nh2, Z2[captured * 128 + to])
+		if captured == 1 or captured == 9 then
+			PH.h1 = bxor(PH.h1, Z1[captured * 128 + to])
+			PH.h2 = bxor(PH.h2, Z2[captured * 128 + to])
+		end
 		nmg = nmg - PSTMG[captured][to]
 		neg = neg - PSTEG[captured][to]
 		nph = nph - PHASEW[PTYPE[captured]]
@@ -2726,6 +2754,10 @@ local function makeMove(m, inChk)
 	board[to] = np
 	nh1 = bxor(nh1, Z1[np * 128 + to])
 	nh2 = bxor(nh2, Z2[np * 128 + to])
+	if np == 1 or np == 9 then
+		PH.h1 = bxor(PH.h1, Z1[np * 128 + to])
+		PH.h2 = bxor(PH.h2, Z2[np * 128 + to])
+	end
 	nmg = nmg + PSTMG[np][to]
 	neg = neg + PSTEG[np][to]
 
@@ -2881,6 +2913,7 @@ local function makeMove(m, inChk)
 		end
 		castle, ep, half = uCastle[s0], uEp[s0], uHalf[s0]
 		h1, h2 = uH1[s0], uH2[s0]
+		PH.h1, PH.h2 = PH.U1[s0], PH.U2[s0]
 		mgS, egS, phase = uMg[s0], uEg[s0], uPh[s0]
 		kingSq1, kingSq2 = uK1[s0], uK2[s0]
 		npm1, npm2 = uN1[s0], uN2[s0]
@@ -2945,6 +2978,7 @@ local function unmakeMove(m)
 	end
 	castle, ep, half = uCastle[s0], uEp[s0], uHalf[s0]
 	h1, h2 = uH1[s0], uH2[s0]
+	PH.h1, PH.h2 = PH.U1[s0], PH.U2[s0]
 	mgS, egS, phase = uMg[s0], uEg[s0], uPh[s0]
 	kingSq1, kingSq2 = uK1[s0], uK2[s0]
 	npm1, npm2 = uN1[s0], uN2[s0]
@@ -2985,6 +3019,7 @@ local PIECE_FEN = { "P", "N", "B", "R", "Q", "K", [9] = "p", [10] = "n", [11] = 
 
 local function recompute()
 	h1, h2, mgS, egS, phase = 0, 0, 0, 0, 0
+	PH.h1, PH.h2 = 0, 0
 	npm1, npm2 = 0, 0
 	qsq1, qsq2 = 0, 0
 	PLNUM[1], PLNUM[2] = 0, 0
@@ -3000,6 +3035,10 @@ local function recompute()
 				PLIDX[sq] = pn
 				h1 = bxor(h1, Z1[p * 128 + sq])
 				h2 = bxor(h2, Z2[p * 128 + sq])
+				if p == 1 or p == 9 then
+					PH.h1 = bxor(PH.h1, Z1[p * 128 + sq])
+					PH.h2 = bxor(PH.h2, Z2[p * 128 + sq])
+				end
 				mgS = mgS + PSTMG[p][sq]
 				egS = egS + PSTEG[p][sq]
 				phase = phase + PHASEW[PTYPE[p]]
@@ -3113,9 +3152,7 @@ local function setFen(fen)
 end
 
 local function sqName(sq)
-	local r = (sq - 22) // 10
-	local f = (sq - 22) % 10
-	return string.char(97 + f) .. tostring(r + 1)
+	return string.char(97 + PRE.F[sq]) .. tostring(PRE.R[sq] + 1)
 end
 
 local PROMO_CHAR = { [2] = "n", [3] = "b", [4] = "r", [5] = "q" }
@@ -3308,24 +3345,19 @@ local THREAT = { [2] = 18, [3] = 18, [4] = 30, [5] = 40 }
 local LAZY = 260
 
 local function kdist(a, b)
-	local dr = (a - 22) // 10 - (b - 22) // 10
-	local df = (a - 22) % 10 - (b - 22) % 10
+	local dr = PRE.R[a] - PRE.R[b]
+	local df = PRE.F[a] - PRE.F[b]
 	if dr < 0 then dr = -dr end
 	if df < 0 then df = -df end
 	return (dr > df) and dr or df
 end
 
 local function centerDist(sq)
-	local r = (sq - 22) // 10
-	local f = (sq - 22) % 10
-	return ((r <= 3) and (3 - r) or (r - 4)) + ((f <= 3) and (3 - f) or (f - 4))
+	return PRE.CDIST[sq]
 end
 
 local function dynamicTerms()
 	local pawnCntW, pawnCntB, minW, maxB = wPawnCnt, bPawnCnt, wMinR, bMaxR
-	for i = 1, 12 do
-		pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = 0, 0, 8, -1
-	end
 	zoneStamp = zoneStamp + 1
 	local stamp = zoneStamp
 	-- king zones
@@ -3354,37 +3386,108 @@ local function dynamicTerms()
 	local mobMul = style.mob
 	local wRookF1, bRookF1 = -1, -1
 
-	-- pass 1: pawn files
-	for c = 1, 2 do
-		local plist = PLS[c]
-		for li = 1, PLNUM[c] do
-			local sq0 = plist[li]
-			local p = board[sq0]
-			local r = (sq0 - 22) // 10
-			local f = (sq0 - 22) % 10
-			if p == 1 then
-				pawnCntW[f + 2] = pawnCntW[f + 2] + 1
-				if r < minW[f + 2] then minW[f + 2] = r end
-				pawns = pawns + 1
-				pawnsW = pawnsW + 1
-				if (r + f) % 2 == 0 then wPC0 = wPC0 + 1 else wPC1 = wPC1 + 1 end
-			elseif p == 9 then
-				pawnCntB[f + 2] = pawnCntB[f + 2] + 1
-				if r > maxB[f + 2] then maxB[f + 2] = r end
-				pawns = pawns + 1
-				pawnsB = pawnsB + 1
-				if (r + f) % 2 == 0 then bPC0 = bPC0 + 1 else bPC1 = bPC1 + 1 end
+	-- pass 1: incremental 32K pawn hash probe & style-neutral pawn structure cache
+	do
+		local pslot = PH.h1 % PH.SIZE + 1
+		if PH.KEY[pslot] == PH.h2 then
+			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
+			for i = 1, 12 do
+				pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = cw[i], cb[i], mw[i], mb[i]
 			end
+			pawns, pawnsW, pawnsB = PH.PAWNS[pslot], PH.PW[pslot], PH.PB[pslot]
+			wPC0, wPC1, bPC0, bPC1 = PH.WC0[pslot], PH.WC1[pslot], PH.BC0[pslot], PH.BC1[pslot]
+			dmg = dmg + PH.SMG[pslot] * style.struct + PH.ADV[pslot] * style.advance
+			deg = deg + PH.SEG[pslot] * style.struct
+		else
+			for i = 1, 12 do
+				pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = 0, 0, 8, -1
+			end
+			local tmpW, tmpB = PH.TMPW, PH.TMPB
+			for c = 1, 2 do
+				local plist = PLS[c]
+				for li = 1, PLNUM[c] do
+					local sq0 = plist[li]
+					local p = board[sq0]
+					if p == 1 then
+						local r, f = PRE.R[sq0], PRE.F[sq0]
+						pawnCntW[f + 2] = pawnCntW[f + 2] + 1
+						if r < minW[f + 2] then minW[f + 2] = r end
+						pawns = pawns + 1
+						pawnsW = pawnsW + 1
+						tmpW[pawnsW] = sq0
+						if PRE.ODD[sq0] == 0 then wPC0 = wPC0 + 1 else wPC1 = wPC1 + 1 end
+					elseif p == 9 then
+						local r, f = PRE.R[sq0], PRE.F[sq0]
+						pawnCntB[f + 2] = pawnCntB[f + 2] + 1
+						if r > maxB[f + 2] then maxB[f + 2] = r end
+						pawns = pawns + 1
+						pawnsB = pawnsB + 1
+						tmpB[pawnsB] = sq0
+						if PRE.ODD[sq0] == 0 then bPC0 = bPC0 + 1 else bPC1 = bPC1 + 1 end
+					end
+				end
+			end
+			local smg, seg, adv = 0, 0, 0
+			for wi = 1, pawnsW do
+				local sq0 = tmpW[wi]
+				local r, f = PRE.R[sq0], PRE.F[sq0]
+				if pawnCntW[f + 2] > 1 then
+					smg = smg - 8
+					seg = seg - 14
+				end
+				if pawnCntW[f + 1] == 0 and pawnCntW[f + 3] == 0 then
+					smg = smg - 10
+					seg = seg - 16
+				end
+				if board[sq0 - 1] == 1 or board[sq0 + 1] == 1 or board[sq0 - 9] == 1 or board[sq0 - 11] == 1 then
+					local cb = 3 + r * 2
+					smg = smg + cb
+					seg = seg + cb
+				end
+				adv = adv + r
+			end
+			for bi = 1, pawnsB do
+				local sq0 = tmpB[bi]
+				local r, f = PRE.R[sq0], PRE.F[sq0]
+				if pawnCntB[f + 2] > 1 then
+					smg = smg + 8
+					seg = seg + 14
+				end
+				if pawnCntB[f + 1] == 0 and pawnCntB[f + 3] == 0 then
+					smg = smg + 10
+					seg = seg + 16
+				end
+				if board[sq0 - 1] == 9 or board[sq0 + 1] == 9 or board[sq0 + 9] == 9 or board[sq0 + 11] == 9 then
+					local cb = 3 + (7 - r) * 2
+					smg = smg - cb
+					seg = seg - cb
+				end
+				adv = adv - (7 - r)
+			end
+			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
+			if not cw then
+				cw, cb, mw, mb = {}, {}, {}, {}
+				PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot] = cw, cb, mw, mb
+			end
+			for i = 1, 12 do
+				cw[i], cb[i], mw[i], mb[i] = pawnCntW[i], pawnCntB[i], minW[i], maxB[i]
+			end
+			PH.KEY[pslot] = PH.h2
+			PH.PAWNS[pslot], PH.PW[pslot], PH.PB[pslot] = pawns, pawnsW, pawnsB
+			PH.WC0[pslot], PH.WC1[pslot], PH.BC0[pslot], PH.BC1[pslot] = wPC0, wPC1, bPC0, bPC1
+			PH.SMG[pslot], PH.SEG[pslot], PH.ADV[pslot] = smg, seg, adv
+			dmg = dmg + smg * style.struct + adv * style.advance
+			deg = deg + seg * style.struct
 		end
 	end
 
-	-- pass 2: pieces
+	-- pass 2: pieces & dynamic passed pawns
 	for c = 1, 2 do
 		local plist = PLS[c]
 		for li = 1, PLNUM[c] do
 			local sq = plist[li]
-			local r = (sq - 22) // 10
-			local f = (sq - 22) % 10
+			local r = PRE.R[sq]
+			local f = PRE.F[sq]
 			local p = board[sq]
 			if p ~= 0 then
 				local t = PTYPE[p]
@@ -3413,22 +3516,6 @@ local function dynamicTerms()
 								local ps = 92 + f
 								deg = deg + (kdist(kingSq2, ps) - kdist(kingSq1, ps)) * (r - 1) * 2
 							end
-						end
-						if pawnCntW[f + 2] > 1 then
-							dmg = dmg - 8 * style.struct
-							deg = deg - 14 * style.struct
-						end
-						if pawnCntW[f + 1] == 0 and pawnCntW[f + 3] == 0 then
-							dmg = dmg - 10 * style.struct
-							deg = deg - 16 * style.struct
-						end
-						if board[sq - 1] == 1 or board[sq + 1] == 1 or board[sq - 9] == 1 or board[sq - 11] == 1 then
-							local b = (3 + r * 2) * style.struct
-							dmg = dmg + b
-							deg = deg + b
-						end
-						if style.advance ~= 0 then
-							dmg = dmg + r * style.advance
 						end
 					elseif t == 2 then
 						wMinor = wMinor + 1
@@ -3489,7 +3576,7 @@ local function dynamicTerms()
 						if t == 3 then
 							wBishops = wBishops + 1
 							wMinor = wMinor + 1
-							wBishopCol = (r + f) % 2
+							wBishopCol = PRE.ODD[sq]
 							local same = (wBishopCol == 0) and wPC0 or wPC1
 							local b = (cnt - 6) * MOB_B * mobMul
 							if same > 3 then b = b - (same - 3) * 3 * style.struct end
@@ -3551,22 +3638,6 @@ local function dynamicTerms()
 								deg = deg - (kdist(kingSq1, ps) - kdist(kingSq2, ps)) * (6 - r) * 2
 							end
 						end
-						if pawnCntB[f + 2] > 1 then
-							dmg = dmg + 8 * style.struct
-							deg = deg + 14 * style.struct
-						end
-						if pawnCntB[f + 1] == 0 and pawnCntB[f + 3] == 0 then
-							dmg = dmg + 10 * style.struct
-							deg = deg + 16 * style.struct
-						end
-						if board[sq - 1] == 9 or board[sq + 1] == 9 or board[sq + 9] == 9 or board[sq + 11] == 9 then
-							local b = (3 + (7 - r) * 2) * style.struct
-							dmg = dmg - b
-							deg = deg - b
-						end
-						if style.advance ~= 0 then
-							dmg = dmg - (7 - r) * style.advance
-						end
 					elseif t == 2 then
 						bMinor = bMinor + 1
 						local cnt, zh = 0, 0
@@ -3626,7 +3697,7 @@ local function dynamicTerms()
 						if t == 3 then
 							bBishops = bBishops + 1
 							bMinor = bMinor + 1
-							bBishopCol = (r + f) % 2
+							bBishopCol = PRE.ODD[sq]
 							local same = (bBishopCol == 0) and bPC0 or bPC1
 							local b = (cnt - 6) * MOB_B * mobMul
 							if same > 3 then b = b - (same - 3) * 3 * style.struct end
@@ -3737,7 +3808,7 @@ local function dynamicTerms()
 	-- king safety: pawn shield (middlegame only)
 	do
 		local k = kingSq1
-		local r = (k - 22) // 10
+		local r = PRE.R[k]
 		if r <= 2 then
 			local sh = 0
 			for d = -1, 1 do
@@ -3751,8 +3822,8 @@ local function dynamicTerms()
 					else
 						sh = sh - 14
 					end
-					local fi = (s1 - 22) % 10
-					if fi >= 0 and fi <= 7 and pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
+					local fi = PRE.F[s1]
+					if pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
 						sh = sh - 12
 					end
 				end
@@ -3760,7 +3831,7 @@ local function dynamicTerms()
 			dmg = dmg + sh * ((rootSide == 1) and style.shield or 1.0)
 		end
 		k = kingSq2
-		r = (k - 22) // 10
+		r = PRE.R[k]
 		if r >= 5 then
 			local sh = 0
 			for d = -1, 1 do
@@ -3774,8 +3845,8 @@ local function dynamicTerms()
 					else
 						sh = sh - 14
 					end
-					local fi = (s1 - 22) % 10
-					if fi >= 0 and fi <= 7 and pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
+					local fi = PRE.F[s1]
+					if pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
 						sh = sh - 12
 					end
 				end
@@ -3883,8 +3954,8 @@ local nodes = 0
 local stopFlag = false
 local deadline = 0
 local yieldFn, cancelFn
-local yieldEvery = 0.022
-local yieldMin, yieldMax = 0.016, 0.044
+local yieldEvery = 0.032
+local yieldMin, yieldMax = 0.008, 0.022
 local nextYield = 0
 local searchStart = 0
 local selDepth = 0
@@ -3904,9 +3975,9 @@ local function checkLimits()
 	end
 	if yieldFn and now >= nextYield then
 		local waited = yieldFn()
-		-- aim for ~75% of each frame being search: slice = 3.0 x the time a frame costs without us
+		-- aim for ~82% of each frame being search: slice = 4.5 x the time a frame costs without us
 		if type(waited) == "number" and waited > 0 then
-			local slice = waited * 3.0
+			local slice = waited * 4.5
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
@@ -3952,7 +4023,7 @@ local ttGeneration = 1
 local T = { -- search tuning constants (one table: the engine is close to Lua's 200-locals limit)
 	LMR_DIV = 2.25, LMR_BASE = 0.65, RFP = 85, RFP_DEPTH = 7,
 	FUT_BASE = 100, FUT_STEP = 90, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
-	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 16, SEE_PRUNE = 80, DELTA = 200,
+	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 12, SEE_PRUNE = 80, DELTA = 200,
 }
 local FEAT = { qchecks = false, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
@@ -4144,7 +4215,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 2048 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4322,7 +4393,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 2048 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4437,6 +4508,25 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 				depth = depth + 1 -- passing loses to a mate threat: calculate this node deeper
 			end
 		end
+		-- ProbCut: shallow reduced-depth verification of winning captures
+		if depth >= 5 and abs(beta) < MATE_BOUND and staticEval + 120 >= beta + 220 then
+			local pcBeta = beta + 220
+			local pcList, pcScores = MV[ply], MSC[ply]
+			local pcN = generate(pcList, true)
+			scoreMoves(pcList, pcScores, pcN, 0, ply, 0)
+			for pci = 1, pcN do
+				local pcm = pickMove(pcList, pcScores, pcN, pci)
+				if see(pcm) >= 0 and makeMove(pcm, false) then
+					local pcRest = pcm // 128
+					local pcScore = -search(depth - 4, -pcBeta, -pcBeta + 1, ply + 1, false, true, givesCheckAfter(pcm % 128, pcRest % 128, (pcRest // 128) // 8, 3 - side))
+					unmakeMove(pcm)
+					if stopFlag then return 0 end
+					if pcScore >= pcBeta then
+						return pcScore
+					end
+				end
+			end
+		end
 	end
 
 	-- internal iterative reduction
@@ -4517,6 +4607,8 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					skip = true -- late move pruning
 				elseif depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha then
 					skip = true -- futility pruning
+				elseif depth <= 2 and HISTORY[((3 - side == 1) and 0 or 16384) + from * 128 + to] < -4500 then
+					skip = true -- history leaf pruning
 				end
 			end
 
@@ -6235,7 +6327,7 @@ end
 
 -- picks a legal book move for the current position (and whether it is a gambit), or nil.
 -- Third result: the best legal named gambit available here ({uci, name}), whether or not it is chosen.
-local function pickBookMove(rootMoves, styleNameIn, alienAlways)
+local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle)
 	local entry = BOOK[h1 .. "_" .. h2]
 	if not entry then
 		return nil
@@ -6259,9 +6351,16 @@ local function pickBookMove(rootMoves, styleNameIn, alienAlways)
 				sc = sc + 14 -- the Alien / Martian gambits are playable whatever the style
 			end
 			if tags.G then
-				if st.gambit < 60 then sc = sc - 5 elseif st.gambit >= 120 then sc = sc + 2 end
+				if gambitsAnyStyle ~= false then
+					-- Any style (including Normal) recognizes and may play tactical gambits
+					sc = sc + (st.gambit >= 120 and 6 or 3)
+				else
+					if st.gambit < 60 then sc = sc - 5 elseif st.gambit >= 120 then sc = sc + 2 end
+				end
 				if e[4] and e[4] ~= "" and e[2] > oppWeight then
 					opportunity, oppWeight = { uci = e[1], name = e[4] }, e[2]
+				elseif (not opportunity) and tags.Alien then
+					opportunity, oppWeight = { uci = e[1], name = "Alien / Sharp Gambit" }, e[2]
 				end
 			end
 			if sc > bestScore then
@@ -6486,9 +6585,9 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.022
-	yieldMin = opts.yieldMin or 0.016
-	yieldMax = opts.yieldMax or 0.044
+	yieldEvery = opts.yieldEvery or 0.032
+	yieldMin = opts.yieldMin or 0.008
+	yieldMax = opts.yieldMax or 0.022
 	rootSide = side
 
 	rootInCheck = inCheck()
@@ -6517,7 +6616,12 @@ local function searchCore(opts)
 	end
 	if opts.useBook ~= false then
 		local opportunity
-		bookMove, bookGambit, opportunity, bookUci, bookAlien = pickBookMove(rootMoves, styleName, opts.alienGambits ~= false)
+		bookMove, bookGambit, opportunity, bookUci, bookAlien = pickBookMove(
+			rootMoves,
+			styleName,
+			opts.alienGambits ~= false,
+			opts.allowGambitsAnyStyle ~= false
+		)
 		result.gambit = opportunity -- {uci, name}: a named gambit is available in this position
 		if bookMove then
 			hardLimit = math.min(hardLimit, 0.25)
@@ -6598,7 +6702,7 @@ local function searchCore(opts)
 		local iterStart = clock()
 		local entry, score, pv
 
-		if depth >= 4 and prevScore and abs(prevScore) < MATE_BOUND then
+		if depth >= 3 and prevScore and abs(prevScore) < MATE_BOUND then
 			local delta = T.ASP
 			local alpha, beta = prevScore - delta, prevScore + delta
 			while true do
@@ -6820,10 +6924,10 @@ local function searchCore(opts)
 			end
 		end
 		-- the engine's own evaluation has the last word: gambit lines are accepted up to the style's
-		-- gambit margin, ordinary book moves only when they are close to the best move
-		local margin = bookGambit and style.gambit or 100
-		-- styles that do not love gambits only play one when the engine itself ranks it first
-		local needsConsensus = bookGambit and style.gambit < 120 and at ~= 1
+		-- gambit margin (or universal gambit margin when enabled across all styles)
+		local allowAnyStyleGambits = opts.allowGambitsAnyStyle ~= false
+		local margin = bookGambit and (allowAnyStyleGambits and math.max(style.gambit, 180) or style.gambit) or 100
+		local needsConsensus = bookGambit and (not allowAnyStyleGambits) and style.gambit < 120 and at ~= 1
 		if bookAlien and opts.alienGambits ~= false then
 			margin = math.max(margin, 300) -- the engine still checks the position, but allows the gambit's cost
 			needsConsensus = false
@@ -6842,6 +6946,8 @@ local function searchCore(opts)
 			table.insert(lines, 1, chosen)
 			result.book = true
 			if result.gambit and result.gambit.uci == bookUci then
+				result.gambitPlayed = true
+			elseif bookGambit then
 				result.gambitPlayed = true
 			end
 		end
@@ -7025,6 +7131,9 @@ function Claude1.clearHash()
 	end
 	for i = 0, 32767 do
 		HISTORY[i] = 0
+	end
+	for i = 1, PH.SIZE do
+		PH.KEY[i] = -1
 	end
 end
 

@@ -1,9 +1,9 @@
 --[[
-    Claude 5.2 Gemini Edition (RoChess Port) — Full Self-Contained Chess Engine & Hub
+    Claude 6 Gemini Edition (RoChess Port) — Full Self-Contained Chess Engine & Hub
     Ported natively to RoChess via RoChessAdapter.
-    Upgraded v5.2 engine: universal gambit recognition across all styles (incl. Normal),
-    modular Fair Play layer, standalone Stockfish Game Review tab with move-by-move navigation,
-    and Great (!) / Brilliant (!!) TweenService board animations.
+    Upgraded v6.0 engine: precomputed mailbox tables, 32K incremental pawn hash, ProbCut,
+    history leaf pruning, 82% frame budget throughput, reworked live + post-game review
+    (Stockfish / Lichess / Local), and dark-glass cockpit UI.
 ]]
 
 if not game:IsLoaded() then
@@ -24,7 +24,7 @@ end
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-    error("[Claude 5.2 Gemini] Must run in a Roblox client environment (Players.LocalPlayer missing).")
+    error("[Claude 6 Gemini] Must run in a Roblox client environment (Players.LocalPlayer missing).")
 end
 
 local function getGlobalEnv()
@@ -40,11 +40,11 @@ end
 
 local GENV = getGlobalEnv()
 
--- Cleanly shut down any previous instance of Claude 5 / 5.1 / 5.2 RoChess before initializing
+-- Cleanly shut down any previous instance of Claude 5 / 5.1 / 5.2 / 6 RoChess before initializing
 if type(GENV.__Claude5RoChessShutdown) == "function" then
     local ok, err = pcall(GENV.__Claude5RoChessShutdown)
     if not ok then
-        warn("[Claude 5.2 Gemini] Previous instance cleanup warning: " .. tostring(err))
+        warn("[Claude 6 Gemini] Previous instance cleanup warning: " .. tostring(err))
     end
 end
 
@@ -87,7 +87,7 @@ local function shutdownAll()
     for i = #cleanupCallbacks, 1, -1 do
         local ok, err = pcall(cleanupCallbacks[i])
         if not ok then
-            warn("[Claude 5.2 Gemini] Cleanup callback error: " .. tostring(err))
+            warn("[Claude 6 Gemini] Cleanup callback error: " .. tostring(err))
         end
     end
     table.clear(cleanupCallbacks)
@@ -112,7 +112,7 @@ local PlayerGui = (
 ) or LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 
 if not PlayerGui then
-    error("[Claude 5.2 Gemini] RoChess startup failed: PlayerGui could not be resolved.")
+    error("[Claude 6 Gemini] RoChess startup failed: PlayerGui could not be resolved.")
 end
 
 -- ============================================================================
@@ -120,49 +120,49 @@ end
 -- ============================================================================
 local ChessFolder = ReplicatedStorage:WaitForChild("Chess", 10)
 if not ChessFolder then
-    error("[Claude 5.2 Gemini] RoChess not detected: ReplicatedStorage.Chess folder was not found.")
+    error("[Claude 6 Gemini] RoChess not detected: ReplicatedStorage.Chess folder was not found.")
 end
 
 local ClientFolder = ReplicatedStorage:WaitForChild("ChessClient", 10)
 if not ClientFolder then
-    error("[Claude 5.2 Gemini] RoChess not detected: ReplicatedStorage.ChessClient folder was not found.")
+    error("[Claude 6 Gemini] RoChess not detected: ReplicatedStorage.ChessClient folder was not found.")
 end
 
 local EngineModule = ChessFolder:WaitForChild("Engine", 10)
 if not EngineModule or not EngineModule:IsA("ModuleScript") then
-    error("[Claude 5.2 Gemini] RoChess startup failed: ReplicatedStorage.Chess.Engine ModuleScript missing.")
+    error("[Claude 6 Gemini] RoChess startup failed: ReplicatedStorage.Chess.Engine ModuleScript missing.")
 end
 
 local AppModule = ClientFolder:WaitForChild("App", 10)
 if not AppModule or not AppModule:IsA("ModuleScript") then
-    error("[Claude 5.2 Gemini] RoChess startup failed: ReplicatedStorage.ChessClient.App ModuleScript missing.")
+    error("[Claude 6 Gemini] RoChess startup failed: ReplicatedStorage.ChessClient.App ModuleScript missing.")
 end
 
 local RoChessEngine = require(EngineModule)
 if type(RoChessEngine) ~= "table"
     or type(RoChessEngine.new) ~= "function"
     or type(RoChessEngine.algToIndex64) ~= "function" then
-    error("[Claude 5.2 Gemini] RoChess startup failed: Chess.Engine returned unexpected API surface.")
+    error("[Claude 6 Gemini] RoChess startup failed: Chess.Engine returned unexpected API surface.")
 end
 
 local RoChessApp = require(AppModule)
 if type(RoChessApp) ~= "table" then
-    error("[Claude 5.2 Gemini] RoChess startup failed: ChessClient.App did not return a table.")
+    error("[Claude 6 Gemini] RoChess startup failed: ChessClient.App did not return a table.")
 end
 
 -- ============================================================================
 -- Configuration & Constants
 -- ============================================================================
-local GUI_NAME = "Claude52GeminiHub"
-local OVERLAY_GUI_NAME = "Claude52Gemini_2DOverlay"
+local GUI_NAME = "Claude6GeminiHub"
+local OVERLAY_GUI_NAME = "Claude6Gemini_2DOverlay"
 local AUTO_SCAN_INTERVAL = 0.08
 local MATE_SCORE = 1000000
 local TOP_MOVE_COUNT = 3
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 2.00, softLimit = 0.75, maxDepth = 28, minDepth = 6, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
-    Blitz = { timeLimit = 6.00, softLimit = 2.40, maxDepth = 36, minDepth = 7, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
-    Deep = { timeLimit = 18.00, softLimit = 8.00, maxDepth = 48, minDepth = 8, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
+    Instant = { timeLimit = 1.40, softLimit = 0.48, maxDepth = 30, minDepth = 6, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
+    Blitz = { timeLimit = 4.80, softLimit = 1.65, maxDepth = 38, minDepth = 7, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
+    Deep = { timeLimit = 15.00, softLimit = 5.60, maxDepth = 50, minDepth = 8, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
 }
 
 local ENGINE_MODE_ORDER = { "Instant", "Blitz", "Deep" }
@@ -210,10 +210,14 @@ local THEME = {
     whiteBar = Color3.fromRGB(232, 235, 244),
 }
 
--- Destroy any duplicate Claude 5 / 5.1 / 5.2 / legacy overlay GUIs (never touches RoChess UI)
+-- Destroy any duplicate Claude 5 / 5.1 / 5.2 / 6 / legacy overlay GUIs (never touches RoChess UI)
 for _, oldName in ipairs({
     GUI_NAME,
     OVERLAY_GUI_NAME,
+    "Claude6Gemini_ReviewOverlay",
+    "Claude6Gemini_LiveReviewOverlay",
+    "Claude52GeminiHub",
+    "Claude52Gemini_2DOverlay",
     "Claude52Gemini_ReviewOverlay",
     "Claude51GeminiHub",
     "Claude51Gemini_2DOverlay",
@@ -745,18 +749,18 @@ local function moveToNotation(board, move)
 end
 
 -- ============================================================================
--- Claude 5.2 Gemini Edition Engine (v5.2)
+-- Claude 6 Gemini Edition Engine (v6.0)
 -- ============================================================================
 local Claude1 = (function()
 --[[
-	CLAUDE 5.2 GEMINI EDITION - self-contained chess engine (pure Lua/Luau, no external APIs)
+	CLAUDE 6 GEMINI EDITION - self-contained chess engine (pure Lua/Luau, no external APIs)
 
-	Board        10x12 mailbox, incremental material/PST + Zobrist hashing
+	Board        10x12 mailbox, incremental material/PST + Zobrist hashing, precomputed coordinate tables
 	Moves        pseudo-legal generation + make/unmake legality filter, castling, en passant, promotions
 	Search       iterative deepening, PVS, 512K transposition table, null-move pruning, reverse futility,
-	             futility + late-move pruning, late-move reductions, razoring, improving & history LMR,
-	             check extensions, killer + countermove + history ordering, SEE captures, MultiPV
-	Evaluation   tapered material + piece-square tables, pawn structure, bishop outposts, doubled rooks,
+	             futility + late-move pruning, late-move reductions, razoring, ProbCut, history leaf pruning,
+	             improving & history LMR, check extensions, killer + countermove + history ordering, SEE captures, MultiPV
+	Evaluation   tapered material + piece-square tables, 32K incremental pawn hash, bishop outposts, doubled rooks,
 	             rook behind passed pawn, mobility, king safety, bishop pair, rook files, 7th rank
 	Styles       Normal / Aggressive / Defensive / Passive + 9 GM/Gambit personalities
 
@@ -768,7 +772,7 @@ local Claude1 = (function()
 			opts.multiPV      number of lines to return    default 3
 			opts.style        "Normal"|"Aggressive"|"Defensive"|"Passive"
 			opts.yield        function called regularly so the host can stay responsive
-			opts.yieldEvery   seconds between yield calls   default 0.022
+			opts.yieldEvery   seconds between yield calls   default 0.032
 			opts.cancel       function -> true to abort
 			opts.onProgress   function(result) after every completed depth
 			opts.minDepth     minimum depth to finish before the time limit may stop the search (default 1)
@@ -780,8 +784,8 @@ local Claude1 = (function()
 ]]
 
 local Claude1 = {}
-Claude1.NAME = "Claude 5.2 Gemini Edition"
-Claude1.VERSION = "5.2"
+Claude1.NAME = "Claude 6 Gemini Edition"
+Claude1.VERSION = "6.0"
 Claude1.STYLES = { "Normal", "Aggressive", "Defensive", "Passive" }
 
 local floor = math.floor
@@ -915,6 +919,7 @@ for p = 1, 14 do
 	end
 end
 local SQ64 = {} -- mailbox square -> 1..64 (a1 = 1)
+local PRE = { R = {}, F = {}, ODD = {}, CDIST = {} } -- precomputed mailbox coordinate lookups
 local function sqOf(r, f)
 	return 22 + r * 10 + f
 end
@@ -922,6 +927,10 @@ for r = 0, 7 do
 	for f = 0, 7 do
 		local sq = sqOf(r, f)
 		SQ64[sq] = r * 8 + f + 1
+		PRE.R[sq] = r
+		PRE.F[sq] = f
+		PRE.ODD[sq] = (r + f) % 2
+		PRE.CDIST[sq] = ((r <= 3) and (3 - r) or (r - 4)) + ((f <= 3) and (3 - f) or (f - 4))
 		for t = 1, 6 do
 			local whiteRow = (7 - r) * 8 + f + 1
 			local blackRow = r * 8 + f + 1
@@ -1030,12 +1039,22 @@ local posH1, posH2 = {}, {}
 local uCapt, uCastle, uEp, uHalf, uH1, uH2, uMg, uEg, uPh, uK1, uK2 = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 local uN1, uN2 = {}, {}
 local uQ1, uQ2 = {}, {}
+local PH = {
+	SIZE = 32768, h1 = 0, h2 = 0,
+	KEY = {}, WCNT = {}, BCNT = {}, WMIN = {}, BMAX = {},
+	PAWNS = {}, PW = {}, PB = {}, WC0 = {}, WC1 = {}, BC0 = {}, BC1 = {},
+	SMG = {}, SEG = {}, ADV = {}, U1 = {}, U2 = {}, TMPW = {}, TMPB = {},
+}
+for i = 1, PH.SIZE do
+	PH.KEY[i] = -1
+end
 for i = 1, 1024 do
 	posH1[i], posH2[i] = 0, 0
 	uCapt[i], uCastle[i], uEp[i], uHalf[i] = 0, 0, 0, 0
 	uH1[i], uH2[i], uMg[i], uEg[i], uPh[i], uK1[i], uK2[i] = 0, 0, 0, 0, 0, 0, 0
 	uN1[i], uN2[i] = 0, 0
 	uQ1[i], uQ2[i] = 0, 0
+	PH.U1[i], PH.U2[i] = 0, 0
 end
 
 ------------------------------------------------------------------------------------------------
@@ -1147,7 +1166,7 @@ local function generate(list, caps)
 	for li = 1, PLNUM[us] do
 		do
 			local sq = plist[li]
-			local r = (sq - 22) // 10
+			local r = PRE.R[sq]
 			local p = board[sq]
 			if p ~= 0 and PCOL[p] == us then
 				local t = PTYPE[p]
@@ -1326,6 +1345,7 @@ local function makeMove(m, inChk)
 	uK1[s0], uK2[s0] = kingSq1, kingSq2
 	uN1[s0], uN2[s0] = npm1, npm2
 	uQ1[s0], uQ2[s0] = qsq1, qsq2
+	PH.U1[s0], PH.U2[s0] = PH.h1, PH.h2
 
 	local nh1, nh2 = h1, h2
 	local nmg, neg, nph = mgS, egS, phase
@@ -1333,6 +1353,10 @@ local function makeMove(m, inChk)
 	-- lift the moving piece
 	nh1 = bxor(nh1, Z1[p * 128 + from])
 	nh2 = bxor(nh2, Z2[p * 128 + from])
+	if p == 1 or p == 9 then
+		PH.h1 = bxor(PH.h1, Z1[p * 128 + from])
+		PH.h2 = bxor(PH.h2, Z2[p * 128 + from])
+	end
 	nmg = nmg - PSTMG[p][from]
 	neg = neg - PSTEG[p][from]
 	board[from] = 0
@@ -1353,6 +1377,10 @@ local function makeMove(m, inChk)
 		end
 		nh1 = bxor(nh1, Z1[captured * 128 + capSq])
 		nh2 = bxor(nh2, Z2[captured * 128 + capSq])
+		if captured == 1 or captured == 9 then
+			PH.h1 = bxor(PH.h1, Z1[captured * 128 + capSq])
+			PH.h2 = bxor(PH.h2, Z2[captured * 128 + capSq])
+		end
 		nmg = nmg - PSTMG[captured][capSq]
 		neg = neg - PSTEG[captured][capSq]
 	elseif captured ~= 0 then
@@ -1368,6 +1396,10 @@ local function makeMove(m, inChk)
 		end
 		nh1 = bxor(nh1, Z1[captured * 128 + to])
 		nh2 = bxor(nh2, Z2[captured * 128 + to])
+		if captured == 1 or captured == 9 then
+			PH.h1 = bxor(PH.h1, Z1[captured * 128 + to])
+			PH.h2 = bxor(PH.h2, Z2[captured * 128 + to])
+		end
 		nmg = nmg - PSTMG[captured][to]
 		neg = neg - PSTEG[captured][to]
 		nph = nph - PHASEW[PTYPE[captured]]
@@ -1393,6 +1425,10 @@ local function makeMove(m, inChk)
 	board[to] = np
 	nh1 = bxor(nh1, Z1[np * 128 + to])
 	nh2 = bxor(nh2, Z2[np * 128 + to])
+	if np == 1 or np == 9 then
+		PH.h1 = bxor(PH.h1, Z1[np * 128 + to])
+		PH.h2 = bxor(PH.h2, Z2[np * 128 + to])
+	end
 	nmg = nmg + PSTMG[np][to]
 	neg = neg + PSTEG[np][to]
 
@@ -1548,6 +1584,7 @@ local function makeMove(m, inChk)
 		end
 		castle, ep, half = uCastle[s0], uEp[s0], uHalf[s0]
 		h1, h2 = uH1[s0], uH2[s0]
+		PH.h1, PH.h2 = PH.U1[s0], PH.U2[s0]
 		mgS, egS, phase = uMg[s0], uEg[s0], uPh[s0]
 		kingSq1, kingSq2 = uK1[s0], uK2[s0]
 		npm1, npm2 = uN1[s0], uN2[s0]
@@ -1612,6 +1649,7 @@ local function unmakeMove(m)
 	end
 	castle, ep, half = uCastle[s0], uEp[s0], uHalf[s0]
 	h1, h2 = uH1[s0], uH2[s0]
+	PH.h1, PH.h2 = PH.U1[s0], PH.U2[s0]
 	mgS, egS, phase = uMg[s0], uEg[s0], uPh[s0]
 	kingSq1, kingSq2 = uK1[s0], uK2[s0]
 	npm1, npm2 = uN1[s0], uN2[s0]
@@ -1652,6 +1690,7 @@ local PIECE_FEN = { "P", "N", "B", "R", "Q", "K", [9] = "p", [10] = "n", [11] = 
 
 local function recompute()
 	h1, h2, mgS, egS, phase = 0, 0, 0, 0, 0
+	PH.h1, PH.h2 = 0, 0
 	npm1, npm2 = 0, 0
 	qsq1, qsq2 = 0, 0
 	PLNUM[1], PLNUM[2] = 0, 0
@@ -1667,6 +1706,10 @@ local function recompute()
 				PLIDX[sq] = pn
 				h1 = bxor(h1, Z1[p * 128 + sq])
 				h2 = bxor(h2, Z2[p * 128 + sq])
+				if p == 1 or p == 9 then
+					PH.h1 = bxor(PH.h1, Z1[p * 128 + sq])
+					PH.h2 = bxor(PH.h2, Z2[p * 128 + sq])
+				end
 				mgS = mgS + PSTMG[p][sq]
 				egS = egS + PSTEG[p][sq]
 				phase = phase + PHASEW[PTYPE[p]]
@@ -1780,9 +1823,7 @@ local function setFen(fen)
 end
 
 local function sqName(sq)
-	local r = (sq - 22) // 10
-	local f = (sq - 22) % 10
-	return string.char(97 + f) .. tostring(r + 1)
+	return string.char(97 + PRE.F[sq]) .. tostring(PRE.R[sq] + 1)
 end
 
 local PROMO_CHAR = { [2] = "n", [3] = "b", [4] = "r", [5] = "q" }
@@ -1975,24 +2016,19 @@ local THREAT = { [2] = 18, [3] = 18, [4] = 30, [5] = 40 }
 local LAZY = 260
 
 local function kdist(a, b)
-	local dr = (a - 22) // 10 - (b - 22) // 10
-	local df = (a - 22) % 10 - (b - 22) % 10
+	local dr = PRE.R[a] - PRE.R[b]
+	local df = PRE.F[a] - PRE.F[b]
 	if dr < 0 then dr = -dr end
 	if df < 0 then df = -df end
 	return (dr > df) and dr or df
 end
 
 local function centerDist(sq)
-	local r = (sq - 22) // 10
-	local f = (sq - 22) % 10
-	return ((r <= 3) and (3 - r) or (r - 4)) + ((f <= 3) and (3 - f) or (f - 4))
+	return PRE.CDIST[sq]
 end
 
 local function dynamicTerms()
 	local pawnCntW, pawnCntB, minW, maxB = wPawnCnt, bPawnCnt, wMinR, bMaxR
-	for i = 1, 12 do
-		pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = 0, 0, 8, -1
-	end
 	zoneStamp = zoneStamp + 1
 	local stamp = zoneStamp
 	-- king zones
@@ -2021,37 +2057,108 @@ local function dynamicTerms()
 	local mobMul = style.mob
 	local wRookF1, bRookF1 = -1, -1
 
-	-- pass 1: pawn files
-	for c = 1, 2 do
-		local plist = PLS[c]
-		for li = 1, PLNUM[c] do
-			local sq0 = plist[li]
-			local p = board[sq0]
-			local r = (sq0 - 22) // 10
-			local f = (sq0 - 22) % 10
-			if p == 1 then
-				pawnCntW[f + 2] = pawnCntW[f + 2] + 1
-				if r < minW[f + 2] then minW[f + 2] = r end
-				pawns = pawns + 1
-				pawnsW = pawnsW + 1
-				if (r + f) % 2 == 0 then wPC0 = wPC0 + 1 else wPC1 = wPC1 + 1 end
-			elseif p == 9 then
-				pawnCntB[f + 2] = pawnCntB[f + 2] + 1
-				if r > maxB[f + 2] then maxB[f + 2] = r end
-				pawns = pawns + 1
-				pawnsB = pawnsB + 1
-				if (r + f) % 2 == 0 then bPC0 = bPC0 + 1 else bPC1 = bPC1 + 1 end
+	-- pass 1: incremental 32K pawn hash probe & style-neutral pawn structure cache
+	do
+		local pslot = PH.h1 % PH.SIZE + 1
+		if PH.KEY[pslot] == PH.h2 then
+			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
+			for i = 1, 12 do
+				pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = cw[i], cb[i], mw[i], mb[i]
 			end
+			pawns, pawnsW, pawnsB = PH.PAWNS[pslot], PH.PW[pslot], PH.PB[pslot]
+			wPC0, wPC1, bPC0, bPC1 = PH.WC0[pslot], PH.WC1[pslot], PH.BC0[pslot], PH.BC1[pslot]
+			dmg = dmg + PH.SMG[pslot] * style.struct + PH.ADV[pslot] * style.advance
+			deg = deg + PH.SEG[pslot] * style.struct
+		else
+			for i = 1, 12 do
+				pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = 0, 0, 8, -1
+			end
+			local tmpW, tmpB = PH.TMPW, PH.TMPB
+			for c = 1, 2 do
+				local plist = PLS[c]
+				for li = 1, PLNUM[c] do
+					local sq0 = plist[li]
+					local p = board[sq0]
+					if p == 1 then
+						local r, f = PRE.R[sq0], PRE.F[sq0]
+						pawnCntW[f + 2] = pawnCntW[f + 2] + 1
+						if r < minW[f + 2] then minW[f + 2] = r end
+						pawns = pawns + 1
+						pawnsW = pawnsW + 1
+						tmpW[pawnsW] = sq0
+						if PRE.ODD[sq0] == 0 then wPC0 = wPC0 + 1 else wPC1 = wPC1 + 1 end
+					elseif p == 9 then
+						local r, f = PRE.R[sq0], PRE.F[sq0]
+						pawnCntB[f + 2] = pawnCntB[f + 2] + 1
+						if r > maxB[f + 2] then maxB[f + 2] = r end
+						pawns = pawns + 1
+						pawnsB = pawnsB + 1
+						tmpB[pawnsB] = sq0
+						if PRE.ODD[sq0] == 0 then bPC0 = bPC0 + 1 else bPC1 = bPC1 + 1 end
+					end
+				end
+			end
+			local smg, seg, adv = 0, 0, 0
+			for wi = 1, pawnsW do
+				local sq0 = tmpW[wi]
+				local r, f = PRE.R[sq0], PRE.F[sq0]
+				if pawnCntW[f + 2] > 1 then
+					smg = smg - 8
+					seg = seg - 14
+				end
+				if pawnCntW[f + 1] == 0 and pawnCntW[f + 3] == 0 then
+					smg = smg - 10
+					seg = seg - 16
+				end
+				if board[sq0 - 1] == 1 or board[sq0 + 1] == 1 or board[sq0 - 9] == 1 or board[sq0 - 11] == 1 then
+					local cb = 3 + r * 2
+					smg = smg + cb
+					seg = seg + cb
+				end
+				adv = adv + r
+			end
+			for bi = 1, pawnsB do
+				local sq0 = tmpB[bi]
+				local r, f = PRE.R[sq0], PRE.F[sq0]
+				if pawnCntB[f + 2] > 1 then
+					smg = smg + 8
+					seg = seg + 14
+				end
+				if pawnCntB[f + 1] == 0 and pawnCntB[f + 3] == 0 then
+					smg = smg + 10
+					seg = seg + 16
+				end
+				if board[sq0 - 1] == 9 or board[sq0 + 1] == 9 or board[sq0 + 9] == 9 or board[sq0 + 11] == 9 then
+					local cb = 3 + (7 - r) * 2
+					smg = smg - cb
+					seg = seg - cb
+				end
+				adv = adv - (7 - r)
+			end
+			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
+			if not cw then
+				cw, cb, mw, mb = {}, {}, {}, {}
+				PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot] = cw, cb, mw, mb
+			end
+			for i = 1, 12 do
+				cw[i], cb[i], mw[i], mb[i] = pawnCntW[i], pawnCntB[i], minW[i], maxB[i]
+			end
+			PH.KEY[pslot] = PH.h2
+			PH.PAWNS[pslot], PH.PW[pslot], PH.PB[pslot] = pawns, pawnsW, pawnsB
+			PH.WC0[pslot], PH.WC1[pslot], PH.BC0[pslot], PH.BC1[pslot] = wPC0, wPC1, bPC0, bPC1
+			PH.SMG[pslot], PH.SEG[pslot], PH.ADV[pslot] = smg, seg, adv
+			dmg = dmg + smg * style.struct + adv * style.advance
+			deg = deg + seg * style.struct
 		end
 	end
 
-	-- pass 2: pieces
+	-- pass 2: pieces & dynamic passed pawns
 	for c = 1, 2 do
 		local plist = PLS[c]
 		for li = 1, PLNUM[c] do
 			local sq = plist[li]
-			local r = (sq - 22) // 10
-			local f = (sq - 22) % 10
+			local r = PRE.R[sq]
+			local f = PRE.F[sq]
 			local p = board[sq]
 			if p ~= 0 then
 				local t = PTYPE[p]
@@ -2080,22 +2187,6 @@ local function dynamicTerms()
 								local ps = 92 + f
 								deg = deg + (kdist(kingSq2, ps) - kdist(kingSq1, ps)) * (r - 1) * 2
 							end
-						end
-						if pawnCntW[f + 2] > 1 then
-							dmg = dmg - 8 * style.struct
-							deg = deg - 14 * style.struct
-						end
-						if pawnCntW[f + 1] == 0 and pawnCntW[f + 3] == 0 then
-							dmg = dmg - 10 * style.struct
-							deg = deg - 16 * style.struct
-						end
-						if board[sq - 1] == 1 or board[sq + 1] == 1 or board[sq - 9] == 1 or board[sq - 11] == 1 then
-							local b = (3 + r * 2) * style.struct
-							dmg = dmg + b
-							deg = deg + b
-						end
-						if style.advance ~= 0 then
-							dmg = dmg + r * style.advance
 						end
 					elseif t == 2 then
 						wMinor = wMinor + 1
@@ -2156,7 +2247,7 @@ local function dynamicTerms()
 						if t == 3 then
 							wBishops = wBishops + 1
 							wMinor = wMinor + 1
-							wBishopCol = (r + f) % 2
+							wBishopCol = PRE.ODD[sq]
 							local same = (wBishopCol == 0) and wPC0 or wPC1
 							local b = (cnt - 6) * MOB_B * mobMul
 							if same > 3 then b = b - (same - 3) * 3 * style.struct end
@@ -2218,22 +2309,6 @@ local function dynamicTerms()
 								deg = deg - (kdist(kingSq1, ps) - kdist(kingSq2, ps)) * (6 - r) * 2
 							end
 						end
-						if pawnCntB[f + 2] > 1 then
-							dmg = dmg + 8 * style.struct
-							deg = deg + 14 * style.struct
-						end
-						if pawnCntB[f + 1] == 0 and pawnCntB[f + 3] == 0 then
-							dmg = dmg + 10 * style.struct
-							deg = deg + 16 * style.struct
-						end
-						if board[sq - 1] == 9 or board[sq + 1] == 9 or board[sq + 9] == 9 or board[sq + 11] == 9 then
-							local b = (3 + (7 - r) * 2) * style.struct
-							dmg = dmg - b
-							deg = deg - b
-						end
-						if style.advance ~= 0 then
-							dmg = dmg - (7 - r) * style.advance
-						end
 					elseif t == 2 then
 						bMinor = bMinor + 1
 						local cnt, zh = 0, 0
@@ -2293,7 +2368,7 @@ local function dynamicTerms()
 						if t == 3 then
 							bBishops = bBishops + 1
 							bMinor = bMinor + 1
-							bBishopCol = (r + f) % 2
+							bBishopCol = PRE.ODD[sq]
 							local same = (bBishopCol == 0) and bPC0 or bPC1
 							local b = (cnt - 6) * MOB_B * mobMul
 							if same > 3 then b = b - (same - 3) * 3 * style.struct end
@@ -2404,7 +2479,7 @@ local function dynamicTerms()
 	-- king safety: pawn shield (middlegame only)
 	do
 		local k = kingSq1
-		local r = (k - 22) // 10
+		local r = PRE.R[k]
 		if r <= 2 then
 			local sh = 0
 			for d = -1, 1 do
@@ -2418,8 +2493,8 @@ local function dynamicTerms()
 					else
 						sh = sh - 14
 					end
-					local fi = (s1 - 22) % 10
-					if fi >= 0 and fi <= 7 and pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
+					local fi = PRE.F[s1]
+					if pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
 						sh = sh - 12
 					end
 				end
@@ -2427,7 +2502,7 @@ local function dynamicTerms()
 			dmg = dmg + sh * ((rootSide == 1) and style.shield or 1.0)
 		end
 		k = kingSq2
-		r = (k - 22) // 10
+		r = PRE.R[k]
 		if r >= 5 then
 			local sh = 0
 			for d = -1, 1 do
@@ -2441,8 +2516,8 @@ local function dynamicTerms()
 					else
 						sh = sh - 14
 					end
-					local fi = (s1 - 22) % 10
-					if fi >= 0 and fi <= 7 and pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
+					local fi = PRE.F[s1]
+					if pawnCntW[fi + 2] == 0 and pawnCntB[fi + 2] == 0 then
 						sh = sh - 12
 					end
 				end
@@ -2550,8 +2625,8 @@ local nodes = 0
 local stopFlag = false
 local deadline = 0
 local yieldFn, cancelFn
-local yieldEvery = 0.022
-local yieldMin, yieldMax = 0.016, 0.044
+local yieldEvery = 0.032
+local yieldMin, yieldMax = 0.008, 0.022
 local nextYield = 0
 local searchStart = 0
 local selDepth = 0
@@ -2571,9 +2646,9 @@ local function checkLimits()
 	end
 	if yieldFn and now >= nextYield then
 		local waited = yieldFn()
-		-- aim for ~75% of each frame being search: slice = 3.0 x the time a frame costs without us
+		-- aim for ~82% of each frame being search: slice = 4.5 x the time a frame costs without us
 		if type(waited) == "number" and waited > 0 then
-			local slice = waited * 3.0
+			local slice = waited * 4.5
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
@@ -2619,7 +2694,7 @@ local ttGeneration = 1
 local T = { -- search tuning constants (one table: the engine is close to Lua's 200-locals limit)
 	LMR_DIV = 2.25, LMR_BASE = 0.65, RFP = 85, RFP_DEPTH = 7,
 	FUT_BASE = 100, FUT_STEP = 90, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
-	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 16, SEE_PRUNE = 80, DELTA = 200,
+	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 12, SEE_PRUNE = 80, DELTA = 200,
 }
 local FEAT = { qchecks = false, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
@@ -2811,7 +2886,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 2048 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -2989,7 +3064,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 2048 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -3104,6 +3179,25 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 				depth = depth + 1 -- passing loses to a mate threat: calculate this node deeper
 			end
 		end
+		-- ProbCut: shallow reduced-depth verification of winning captures
+		if depth >= 5 and abs(beta) < MATE_BOUND and staticEval + 120 >= beta + 220 then
+			local pcBeta = beta + 220
+			local pcList, pcScores = MV[ply], MSC[ply]
+			local pcN = generate(pcList, true)
+			scoreMoves(pcList, pcScores, pcN, 0, ply, 0)
+			for pci = 1, pcN do
+				local pcm = pickMove(pcList, pcScores, pcN, pci)
+				if see(pcm) >= 0 and makeMove(pcm, false) then
+					local pcRest = pcm // 128
+					local pcScore = -search(depth - 4, -pcBeta, -pcBeta + 1, ply + 1, false, true, givesCheckAfter(pcm % 128, pcRest % 128, (pcRest // 128) // 8, 3 - side))
+					unmakeMove(pcm)
+					if stopFlag then return 0 end
+					if pcScore >= pcBeta then
+						return pcScore
+					end
+				end
+			end
+		end
 	end
 
 	-- internal iterative reduction
@@ -3184,6 +3278,8 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					skip = true -- late move pruning
 				elseif depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha then
 					skip = true -- futility pruning
+				elseif depth <= 2 and HISTORY[((3 - side == 1) and 0 or 16384) + from * 128 + to] < -4500 then
+					skip = true -- history leaf pruning
 				end
 			end
 
@@ -5160,9 +5256,9 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.022
-	yieldMin = opts.yieldMin or 0.016
-	yieldMax = opts.yieldMax or 0.044
+	yieldEvery = opts.yieldEvery or 0.032
+	yieldMin = opts.yieldMin or 0.008
+	yieldMax = opts.yieldMax or 0.022
 	rootSide = side
 
 	rootInCheck = inCheck()
@@ -5277,7 +5373,7 @@ local function searchCore(opts)
 		local iterStart = clock()
 		local entry, score, pv
 
-		if depth >= 4 and prevScore and abs(prevScore) < MATE_BOUND then
+		if depth >= 3 and prevScore and abs(prevScore) < MATE_BOUND then
 			local delta = T.ASP
 			local alpha, beta = prevScore - delta, prevScore + delta
 			while true do
@@ -5707,6 +5803,9 @@ function Claude1.clearHash()
 	for i = 0, 32767 do
 		HISTORY[i] = 0
 	end
+	for i = 1, PH.SIZE do
+		PH.KEY[i] = -1
+	end
 end
 
 local function toFen()
@@ -6108,18 +6207,19 @@ function RoChessAdapter.clear2DOverlay()
 end
 
 RoChessAdapter.reviewOverlayGui = nil
+RoChessAdapter.liveReviewOverlayGui = nil
 
 function RoChessAdapter.ensureReviewOverlay()
     local overlay = RoChessAdapter.reviewOverlayGui
     if overlay and overlay.Parent == PlayerGui then
         return overlay
     end
-    local existing = PlayerGui:FindFirstChild("Claude52Gemini_ReviewOverlay")
+    local existing = PlayerGui:FindFirstChild("Claude6Gemini_ReviewOverlay")
     if existing then
         existing:Destroy()
     end
     overlay = Instance.new("ScreenGui")
-    overlay.Name = "Claude52Gemini_ReviewOverlay"
+    overlay.Name = "Claude6Gemini_ReviewOverlay"
     overlay.ResetOnSpawn = false
     overlay.IgnoreGuiInset = true
     overlay.DisplayOrder = 1495
@@ -6132,6 +6232,32 @@ end
 function RoChessAdapter.clearReviewOverlay()
     if RoChessAdapter.reviewOverlayGui and RoChessAdapter.reviewOverlayGui.Parent then
         RoChessAdapter.reviewOverlayGui:ClearAllChildren()
+    end
+end
+
+function RoChessAdapter.ensureLiveReviewOverlay()
+    local overlay = RoChessAdapter.liveReviewOverlayGui
+    if overlay and overlay.Parent == PlayerGui then
+        return overlay
+    end
+    local existing = PlayerGui:FindFirstChild("Claude6Gemini_LiveReviewOverlay")
+    if existing then
+        existing:Destroy()
+    end
+    overlay = Instance.new("ScreenGui")
+    overlay.Name = "Claude6Gemini_LiveReviewOverlay"
+    overlay.ResetOnSpawn = false
+    overlay.IgnoreGuiInset = true
+    overlay.DisplayOrder = 1485
+    overlay.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    overlay.Parent = PlayerGui
+    RoChessAdapter.liveReviewOverlayGui = overlay
+    return overlay
+end
+
+function RoChessAdapter.clearLiveReviewOverlay()
+    if RoChessAdapter.liveReviewOverlayGui and RoChessAdapter.liveReviewOverlayGui.Parent then
+        RoChessAdapter.liveReviewOverlayGui:ClearAllChildren()
     end
 end
 
@@ -6329,6 +6455,7 @@ function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidat
     local worstDrop = 0
     local queenCaptured = false
 
+    local sliceStart = os.clock()
     for index = 1, replyLimit do
         local reply = replies[index]
         if cancelCheck and cancelCheck() then
@@ -6350,8 +6477,9 @@ function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidat
             and reply.capture.kind == "queen" then
             queenCaptured = true
         end
-        if index % 4 == 0 then
+        if os.clock() - sliceStart >= 0.012 then
             task.wait()
+            sliceStart = os.clock()
         end
     end
 
@@ -6812,7 +6940,7 @@ end
 
 local OpeningBook = {
     enabled = true,
-    repertoireName = "Claude 5.2 Grandmaster Repertoire",
+    repertoireName = "Claude 6 Grandmaster Repertoire",
     lines = {
         { name = "Caro-Kann: Alien Gambit (Nxf7 sacrifice)", styles = "Alien,Tal,Morphy,Aggressive,Normal", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5f7", "e8f7", "g1f3", "e7e6", "f1d3" } },
         { name = "Caro-Kann: Martian Gambit (Ne6 trap)", styles = "Alien,Tal,Aggressive,Normal", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5e6", "c8e6", "g1f3" } },
@@ -7441,6 +7569,7 @@ do
         transientNodes = {},
         syncBoardContainer = nil,
         staticBadgeNode = nil,
+        liveContainer = nil,
         currentSquareGeom = nil,
         CLS_STYLES = CLS_STYLES,
     }
@@ -7475,6 +7604,16 @@ do
             end)
         end
         table.clear(ReviewAnimator.transientNodes)
+    end
+
+    function ReviewAnimator.clearLiveVisuals()
+        if ReviewAnimator.liveContainer then
+            pcall(function()
+                ReviewAnimator.liveContainer:Destroy()
+            end)
+            ReviewAnimator.liveContainer = nil
+        end
+        RoChessAdapter.clearLiveReviewOverlay()
     end
 
     function ReviewAnimator.clearBoardVisuals()
@@ -7986,8 +8125,8 @@ do
                 { Scale = 1.0 }
             )):Play()
 
-            -- 120-450ms: Hold banner visible cleanly
-            task.wait(0.37)
+            -- 120-450ms: Hold banner visible cleanly (80 + 40 + 330 = 450ms)
+            task.wait(0.33)
             if not alive() or token ~= ReviewAnimator.animToken then return end
 
             -- 450-700ms (250ms): Collapse & morph pill into top-right badge of destination square
@@ -8020,6 +8159,53 @@ do
         return true
     end
 
+    function ReviewAnimator.renderLiveAnnotation(flipped, fromSq, toSq, clsName, animateNew)
+        ReviewAnimator.clearLiveVisuals()
+        if not EngineCore.windowFocused or not toSq or type(toSq) ~= "string" then
+            return
+        end
+        local clsInfo = clsName and CLS_STYLES[string.lower(clsName)] or nil
+        if not clsInfo then
+            return
+        end
+        local boardFrame = RoChessAdapter.findBoardFrame()
+        if not boardFrame or not EngineCore.isGuiObjectVisibleOnScreen(boardFrame) then
+            return
+        end
+        local overlay = RoChessAdapter.ensureLiveReviewOverlay()
+        overlay.Enabled = true
+        local rect = squareRectOnBoard(boardFrame, overlay, toSq, flipped)
+        if not rect then
+            return
+        end
+
+        local holder = Instance.new("Frame")
+        holder.Name = "LiveReviewAnnotation"
+        holder.BackgroundTransparency = 1
+        holder.Size = UDim2.fromScale(1, 1)
+        holder.Active = false
+        holder.ZIndex = 12
+        holder.Parent = overlay
+        ReviewAnimator.liveContainer = holder
+
+        local tint = Instance.new("Frame")
+        tint.Name = "LiveSqTint"
+        tint.Position = UDim2.fromOffset(rect.left, rect.top)
+        tint.Size = UDim2.fromOffset(math.ceil(rect.sq), math.ceil(rect.sq))
+        tint.BackgroundColor3 = clsInfo.tint
+        tint.BackgroundTransparency = (clsName == "brilliant" or clsName == "great") and 0.62 or 0.72
+        tint.BorderSizePixel = 0
+        tint.Active = false
+        tint.ZIndex = 12
+        tint.Parent = holder
+
+        drawCornerBadge(holder, rect, clsInfo, 42, false)
+
+        if animateNew and (clsName == "great" or clsName == "brilliant") then
+            ReviewAnimator.playMoveClassificationAnim(clsName, fromSq, toSq)
+        end
+    end
+
     EngineCore.ReviewAnimator = ReviewAnimator
     EngineCore.playMoveClassificationAnim = function(classification, fromSquare, toSquare)
         return ReviewAnimator.playMoveClassificationAnim(classification, fromSquare, toSquare)
@@ -8031,8 +8217,8 @@ do
     local ReviewSystem = {
         active = false,
         reviewing = false,
-        sourceMode = "Auto", -- "Auto" (Stockfish API primary + Claude 5.2 fallback) | "Local" (Claude 5.2 MultiPV + Chess.Bot fallback)
-        sourceOrder = { "Auto", "Local" },
+        sourceMode = "Auto", -- "Auto" (Stockfish -> Lichess -> Claude 6) | "Stockfish" | "Lichess" | "Local"
+        sourceOrder = { "Auto", "Stockfish", "Lichess", "Local" },
         gameId = nil,
         startFen = nil,
         moves = {},
@@ -8050,6 +8236,20 @@ do
         backendUsed = "Ready",
         progressText = "Finish or play a game, then press REVIEW GAME.",
         onUiRefresh = nil,
+        liveEnabled = true,
+        liveToken = 0,
+        liveRunning = false,
+        liveGameId = nil,
+        liveStartFen = nil,
+        liveMoves = {},
+        liveSans = {},
+        liveFens = {},
+        liveLegal = {},
+        livePlies = {},
+        liveLastRec = nil,
+        liveStatusText = "Live Review: waiting for moves...",
+        playedLiveAnimKeys = {},
+        onLiveUiRefresh = nil,
     }
 
     local PIECE_VAL = { p = 1, n = 3, b = 3, r = 5, q = 9, k = 0 }
@@ -8080,6 +8280,18 @@ do
 
     function ReviewSystem.accuracyPct(drop)
         return math.clamp(103.1668 * math.exp(-0.04354 * (tonumber(drop) or 0)) - 3.1669, 0, 100)
+    end
+
+    function ReviewSystem.sourceDisplayLabel(mode)
+        mode = mode or ReviewSystem.sourceMode
+        if mode == "Stockfish" then
+            return "STOCKFISH"
+        elseif mode == "Lichess" then
+            return "LICHESS"
+        elseif mode == "Local" then
+            return "LOCAL C6"
+        end
+        return "AUTO (SF/LI)"
     end
 
     function ReviewSystem.pieceAtFen(fen, sq)
@@ -8153,7 +8365,6 @@ do
 
     local function normalizeApiResponse(fen, data)
         if type(data) ~= "table" then return nil end
-        local whiteToMove = string.match(fen, "^%S+ (%a)") == "w"
         local bestUci = data.move or data.lan or (type(data.from) == "string" and type(data.to) == "string" and (data.from .. data.to .. (data.promotion or "")))
         if type(bestUci) ~= "string" or #bestUci < 4 then
             return nil
@@ -8166,9 +8377,7 @@ do
             pv = data.continuationArr or data.pv,
         }
         if data.mate ~= nil and tonumber(data.mate) and tonumber(data.mate) ~= 0 then
-            local m = tonumber(data.mate)
-            -- chess-api reports eval/mate from white's perspective; stockfish.online returns white's mate when negative/positive
-            d.mate = m
+            d.mate = tonumber(data.mate)
         elseif type(data.centipawns) == "number" or tonumber(data.centipawns) then
             d.centipawns = tonumber(data.centipawns)
         elseif type(data.eval) == "number" then
@@ -8176,8 +8385,53 @@ do
         else
             d.centipawns = 0
         end
-        local _w = whiteToMove
         return d
+    end
+
+    function ReviewSystem.queryLichessApi(fen)
+        local reqFn = findHttpRequest()
+        if not reqFn then
+            return nil, "no_http"
+        end
+        local url = "https://lichess.org/api/cloud-eval?fen=" .. HttpService:UrlEncode(fen) .. "&multiPv=3"
+        local ok, resp = pcall(reqFn, { Url = url, Method = "GET" })
+        if ok and type(resp) == "table" and tonumber(resp.StatusCode) == 200 and type(resp.Body) == "string" then
+            local okJson, parsed = pcall(function()
+                return HttpService:JSONDecode(resp.Body)
+            end)
+            if okJson and type(parsed) == "table" and type(parsed.pvs) == "table" and #parsed.pvs >= 1 then
+                local pv1 = parsed.pvs[1]
+                local moves1 = type(pv1.moves) == "string" and string.split(pv1.moves, " ") or {}
+                local bestMove = moves1[1]
+                if type(bestMove) == "string" and #bestMove >= 4 then
+                    local out = {
+                        move = string.lower(bestMove),
+                        depth = tonumber(parsed.depth) or 20,
+                        source = "Lichess Cloud",
+                        pv = moves1,
+                    }
+                    if pv1.mate ~= nil and tonumber(pv1.mate) and tonumber(pv1.mate) ~= 0 then
+                        out.mate = tonumber(pv1.mate)
+                    elseif tonumber(pv1.cp) then
+                        out.centipawns = tonumber(pv1.cp)
+                    else
+                        out.centipawns = 0
+                    end
+                    local pv2 = parsed.pvs[2]
+                    if type(pv2) == "table" and ReviewSystem.secondCache[fen] == nil then
+                        local d2 = {}
+                        if pv2.mate ~= nil and tonumber(pv2.mate) and tonumber(pv2.mate) ~= 0 then
+                            d2.mate = tonumber(pv2.mate)
+                        elseif tonumber(pv2.cp) then
+                            d2.centipawns = tonumber(pv2.cp)
+                        end
+                        ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(d2)
+                    end
+                    return out, "Lichess Cloud"
+                end
+            end
+        end
+        return nil, "lichess_unavailable"
     end
 
     function ReviewSystem.queryStockfishApi(fen, searchmoves)
@@ -8203,7 +8457,6 @@ do
             if okJson and type(parsed) == "table" then
                 local primary = normalizeApiResponse(fen, parsed)
                 if primary then
-                    -- Extract second-best variant if returned by chess-api
                     if type(parsed.variants) == "table" and #parsed.variants >= 2 then
                         local v2 = normalizeApiResponse(fen, parsed.variants[2])
                         if v2 then
@@ -8215,7 +8468,6 @@ do
             end
         end
 
-        -- Secondary Stockfish endpoint when no searchmoves filter is needed
         if not searchmoves or searchmoves == "" then
             local url = "https://stockfish.online/api/s/v2.php?fen=" .. HttpService:UrlEncode(fen) .. "&depth=12"
             local ok2, resp2 = pcall(reqFn, { Url = url, Method = "GET" })
@@ -8257,15 +8509,15 @@ do
         end
         local waited = os.clock()
         while Claude1.isRunning() do
-            if not alive() or os.clock() - waited > 4.0 then
+            if not alive() or os.clock() - waited > 6.0 then
                 return nil
             end
-            task.wait(0.015)
+            task.wait(0.05)
         end
         local res = Claude1.search({
             fen = fen,
-            timeLimit = 0.48,
-            softLimit = 0.28,
+            timeLimit = 0.42,
+            softLimit = 0.24,
             minDepth = 4,
             maxDepth = 16,
             multiPV = only and 1 or 3,
@@ -8274,8 +8526,9 @@ do
             qchecks = true,
             singular = true,
             yield = task.wait,
-            yieldMin = 0.012,
-            yieldMax = 0.025,
+            yieldEvery = 0.032,
+            yieldMin = 0.008,
+            yieldMax = 0.022,
             onlyMoves = only,
             cancel = function() return not alive() end,
         })
@@ -8285,7 +8538,7 @@ do
                 move = string.lower(line.uci),
                 depth = depthVal or line.depth or 0,
                 pv = line.pv,
-                source = "Claude 5.2 Fallback",
+                source = "Claude 6.0 Local",
             }
             if math.abs(line.score) > 29700 then
                 local n = math.max(1, math.ceil((30000 - math.abs(line.score)) / 2))
@@ -8301,10 +8554,9 @@ do
             if not only and #res.lines >= 2 and ReviewSystem.secondCache[fen] == nil then
                 ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(lineToApi(res.lines[2], res.depth))
             end
-            return primary, "Claude 5.2 Fallback"
+            return primary, "Claude 6.0 Local"
         end
 
-        -- Last-resort fallback to ReplicatedStorage.Chess.Bot if available
         local okBot, botMod = pcall(function()
             local bm = ChessFolder:FindFirstChild("Bot")
             return bm and require(bm) or nil
@@ -8328,9 +8580,20 @@ do
         if ReviewSystem.evalCache[fen] then
             return ReviewSystem.evalCache[fen]
         end
+        local mode = ReviewSystem.sourceMode or "Auto"
         local d, src
-        if ReviewSystem.sourceMode == "Auto" then
+        if mode == "Auto" then
             d, src = ReviewSystem.queryStockfishApi(fen, nil)
+            if not d then
+                d, src = ReviewSystem.queryLichessApi(fen)
+            end
+        elseif mode == "Stockfish" then
+            d, src = ReviewSystem.queryStockfishApi(fen, nil)
+        elseif mode == "Lichess" then
+            d, src = ReviewSystem.queryLichessApi(fen)
+            if not d then
+                d, src = ReviewSystem.queryStockfishApi(fen, nil)
+            end
         end
         if not d then
             d, src = ReviewSystem.queryLocalEngine(fen, nil)
@@ -8347,6 +8610,14 @@ do
         if ReviewSystem.secondCache[fenBefore] ~= nil then
             return ReviewSystem.secondCache[fenBefore] or nil
         end
+        local mode = ReviewSystem.sourceMode or "Auto"
+        if mode == "Lichess" or mode == "Auto" then
+            ReviewSystem.queryLichessApi(fenBefore)
+            if ReviewSystem.secondCache[fenBefore] ~= nil then
+                return ReviewSystem.secondCache[fenBefore] or nil
+            end
+        end
+
         local okEng, eng = pcall(RoChessEngine.new, fenBefore)
         if not okEng or not eng then
             ReviewSystem.secondCache[fenBefore] = false
@@ -8366,7 +8637,9 @@ do
         end
         local searchmoves = table.concat(rest, " ")
         local d
-        if ReviewSystem.sourceMode == "Auto" then
+        if mode == "Auto" or mode == "Stockfish" then
+            d = ReviewSystem.queryStockfishApi(fenBefore, searchmoves)
+        elseif mode == "Lichess" then
             d = ReviewSystem.queryStockfishApi(fenBefore, searchmoves)
         end
         if not d then
@@ -8395,12 +8668,11 @@ do
         local takenPiece = ReviewSystem.pieceAtFen(fenBefore, toSq)
         local capVal = takenPiece and PIECE_VAL[takenPiece] or 0
         if capVal >= mvVal then
-            return false -- direct equal/favorable trade isn't a sacrifice
+            return false
         end
         if replyUci and string.sub(string.lower(replyUci), 3, 4) == toSq and (mvVal - capVal) >= 2 then
             return true
         end
-        -- Check whether the moved piece (or a higher-value friendly piece) is attacked on fenAfter by a lesser attacker or undefended
         local boardAfter, metaAfter = RoChessAdapter.fenToBoardState(fenAfter)
         if boardAfter and metaAfter then
             local moverColor = opposite(metaAfter.turn)
@@ -8448,7 +8720,6 @@ do
         rec.source = d0.source or ReviewSystem.backendUsed
 
         if legalAfter == 0 then
-            -- Checkmate or stalemate delivered
             local boardAfter = RoChessAdapter.fenToBoardState(fenAfter)
             local oppColor = mover == 1 and "black" or "white"
             if boardAfter and isKingInCheck(boardAfter, oppColor) then
@@ -8572,7 +8843,6 @@ do
         for i, rawUci in ipairs(ucis) do
             local mv = eng:moveFromUci(rawUci)
             if not mv then
-                -- Try normalized castling alias if needed
                 mv = eng:moveFromUci(EngineCore.normalizeCastlingUci(nil, nil, rawUci))
             end
             if not mv then
@@ -8608,6 +8878,188 @@ do
             countsAll = countsAll,
             countsMine = countsMine,
         }
+    end
+
+    function ReviewSystem.clearLiveVisuals(resetState)
+        ReviewSystem.liveToken += 1
+        ReviewSystem.liveRunning = false
+        if resetState ~= false then
+            ReviewSystem.liveGameId = nil
+            ReviewSystem.liveMoves = {}
+            ReviewSystem.liveSans = {}
+            ReviewSystem.liveFens = {}
+            ReviewSystem.liveLegal = {}
+            ReviewSystem.livePlies = {}
+            ReviewSystem.liveLastRec = nil
+            ReviewSystem.liveStatusText = "Live Review: waiting for moves..."
+        end
+        if EngineCore.ReviewAnimator then
+            EngineCore.ReviewAnimator.clearLiveVisuals()
+        end
+        if type(ReviewSystem.onLiveUiRefresh) == "function" then
+            ReviewSystem.onLiveUiRefresh()
+        end
+    end
+
+    function ReviewSystem.renderCurrentLiveAnnotation(animateNew)
+        if not ReviewSystem.liveEnabled or ReviewSystem.active then
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+            return
+        end
+        local session = RoChessAdapter.getSession()
+        local ply = #ReviewSystem.liveMoves
+        local rec = ply >= 1 and ReviewSystem.livePlies[ply] or ReviewSystem.liveLastRec
+        if not session or session.kind == "idle" or not rec then
+            return
+        end
+        local livePly = type(session.ucis) == "table" and #session.ucis or 0
+        if session.viewPly ~= nil and session.viewPly ~= livePly then
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+            return
+        end
+        local rawUci = rec.uci or ReviewSystem.liveMoves[ply]
+        if type(rawUci) ~= "string" or #rawUci < 4 then
+            return
+        end
+        local norm = EngineCore.normalizeCastlingUci(nil, (ply % 2 == 1) and "white" or "black", rawUci)
+        local fromSq = string.sub(norm, 1, 2)
+        local toSq = string.sub(norm, 3, 4)
+        local flipped = RoChessAdapter.isBoardFlipped(session)
+        local animKey = tostring(ReviewSystem.liveGameId or "live") .. ":" .. tostring(ply)
+        local shouldAnimate = false
+        if animateNew and (rec.cls == "great" or rec.cls == "brilliant") and not ReviewSystem.playedLiveAnimKeys[animKey] then
+            ReviewSystem.playedLiveAnimKeys[animKey] = true
+            shouldAnimate = true
+        end
+        EngineCore.ReviewAnimator.renderLiveAnnotation(flipped, fromSq, toSq, rec.cls, shouldAnimate)
+    end
+
+    function ReviewSystem.onLiveSessionTick(session)
+        if not ReviewSystem.liveEnabled or ReviewSystem.active or ReviewSystem.reviewing then
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+            return
+        end
+        if not session or session.kind == "idle" or type(session.ucis) ~= "table" or #session.ucis == 0 then
+            if ReviewSystem.liveGameId ~= nil then
+                ReviewSystem.clearLiveVisuals(true)
+            end
+            return
+        end
+
+        local ucis = session.ucis
+        local total = #ucis
+        local sid = session.id or session.kind
+        if sid ~= ReviewSystem.liveGameId or total < #ReviewSystem.liveMoves then
+            ReviewSystem.liveToken += 1
+            ReviewSystem.liveRunning = false
+            ReviewSystem.liveGameId = sid
+            ReviewSystem.liveStartFen = (type(session.startFen) == "string" and session.startFen ~= "") and session.startFen or STD_START_FEN
+            ReviewSystem.liveMoves = {}
+            ReviewSystem.liveSans = {}
+            ReviewSystem.liveFens = {}
+            ReviewSystem.liveLegal = {}
+            ReviewSystem.livePlies = {}
+            ReviewSystem.liveLastRec = nil
+            ReviewSystem.playedLiveAnimKeys = {}
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+        end
+
+        -- Already rated latest ply
+        if total == #ReviewSystem.liveMoves and ReviewSystem.livePlies[total] then
+            return
+        end
+        if ReviewSystem.liveRunning then
+            return
+        end
+
+        ReviewSystem.liveRunning = true
+        local token = ReviewSystem.liveToken
+        local targetUcis = {}
+        for i = 1, total do
+            targetUcis[i] = string.lower(ucis[i])
+        end
+        local cachedSans = session.sans
+
+        task.spawn(function()
+            local fens, legal, sans = ReviewSystem.buildPositions(ReviewSystem.liveStartFen, targetUcis, cachedSans)
+            if not alive() or token ~= ReviewSystem.liveToken or not fens or #fens < 2 then
+                if token == ReviewSystem.liveToken then
+                    ReviewSystem.liveRunning = false
+                end
+                return
+            end
+
+            ReviewSystem.liveMoves = targetUcis
+            ReviewSystem.liveFens = fens
+            ReviewSystem.liveLegal = legal
+            ReviewSystem.liveSans = sans
+
+            -- Rate from oldest unrated (or just catch up to latest) prioritizing most recent context
+            local startPly = math.max(1, #targetUcis - 1)
+            for p = 1, #targetUcis do
+                if not ReviewSystem.livePlies[p] then
+                    if p < startPly then
+                        startPly = p
+                    end
+                    break
+                end
+            end
+            for ply = startPly, #targetUcis do
+                if not alive() or token ~= ReviewSystem.liveToken or not ReviewSystem.liveEnabled or ReviewSystem.active then
+                    break
+                end
+                if not ReviewSystem.livePlies[ply] then
+                    ReviewSystem.liveStatusText = string.format("Live rating ply %d (%s)...", ply, ReviewSystem.sourceDisplayLabel())
+                    if type(ReviewSystem.onLiveUiRefresh) == "function" then
+                        ReviewSystem.onLiveUiRefresh()
+                    end
+                    local rec = ReviewSystem.classifyPly(
+                        ply,
+                        targetUcis[ply],
+                        fens[ply],
+                        fens[ply + 1],
+                        legal[ply] or 20,
+                        legal[ply + 1] or 20,
+                        ReviewSystem.livePlies[ply - 1],
+                        sans[ply]
+                    )
+                    if not alive() or token ~= ReviewSystem.liveToken or not ReviewSystem.liveEnabled or ReviewSystem.active then
+                        break
+                    end
+                    if rec then
+                        ReviewSystem.livePlies[ply] = rec
+                        if ply == #targetUcis then
+                            ReviewSystem.liveLastRec = rec
+                            local sty = EngineCore.ReviewAnimator.CLS_STYLES[rec.cls]
+                            ReviewSystem.liveStatusText = string.format(
+                                "Last: %s [%s] • %s • %s",
+                                tostring(rec.san or rec.uci),
+                                sty and sty.short or rec.cls,
+                                ReviewSystem.formatWhiteEval(rec.evalAfter or 0),
+                                tostring(rec.source or ReviewSystem.backendUsed)
+                            )
+                            ReviewSystem.renderCurrentLiveAnnotation(true)
+                            if type(ReviewSystem.onLiveUiRefresh) == "function" then
+                                ReviewSystem.onLiveUiRefresh()
+                            end
+                        end
+                    end
+                end
+                task.wait(0.02)
+            end
+
+            if token == ReviewSystem.liveToken then
+                ReviewSystem.liveRunning = false
+            end
+        end)
     end
 
     function ReviewSystem.syncBoardForCurrentPly()
@@ -8702,7 +9154,7 @@ do
         ReviewSystem.sans = sans
         ReviewSystem.plies = {}
         ReviewSystem.viewPly = #ReviewSystem.moves
-        ReviewSystem.progressText = string.format("Reviewing 0/%d (%s)...", #ReviewSystem.moves, ReviewSystem.sourceMode)
+        ReviewSystem.progressText = string.format("Reviewing 0/%d (%s)...", #ReviewSystem.moves, ReviewSystem.sourceDisplayLabel())
 
         if type(ReviewSystem.onUiRefresh) == "function" then
             ReviewSystem.onUiRefresh()
@@ -8761,11 +9213,11 @@ do
 end
 
 -- ============================================================================
--- Claude 5.2 Gemini Edition EngineCore Integration: Search, Ponder, Premove
+-- Claude 6 Gemini Edition EngineCore Integration: Search, Ponder, Premove
 -- ============================================================================
-EngineCore.CLAUDE_YIELD_INTERVAL = 0.022
-EngineCore.CLAUDE_YIELD_MIN = 0.016
-EngineCore.CLAUDE_YIELD_MAX = 0.044
+EngineCore.CLAUDE_YIELD_INTERVAL = 0.032
+EngineCore.CLAUDE_YIELD_MIN = 0.008
+EngineCore.CLAUDE_YIELD_MAX = 0.022
 EngineCore.PONDER_YIELD_MIN = 0.008
 EngineCore.PONDER_YIELD_MAX = 0.020
 
@@ -8836,7 +9288,7 @@ function EngineCore.claudeLinesToCandidates(board, selectedSide, lines)
                 score = EngineCore.claudeScoreToHub(line.score, selectedSide),
                 depth = line.depth,
                 line = line.pv,
-                provider = "Claude 5.2 Gemini Edition",
+                provider = "Claude 6 Gemini Edition",
             })
         end
     end
@@ -8970,7 +9422,7 @@ function EngineCore.getPlannedAnalysis(board, selectedSide, modeName)
                 pondered = true,
                 opening = entry.opening,
                 gambit = entry.gambit,
-                provider = "Claude 5.2 Gemini (pondered)",
+                provider = "Claude 6 Gemini (pondered)",
             }
         end
     end
@@ -8989,7 +9441,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
             elapsed = os.clock() - startedAt,
             timedOut = false,
             cancelled = true,
-            provider = "Claude 5.2 Gemini Edition",
+            provider = "Claude 6 Gemini Edition",
         }
     end
 
@@ -9014,7 +9466,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
     end
 
     local style = EngineCore.enginePreference
-    local phaseText = "Claude 5.2 Gemini (" .. style .. ") searching"
+    local phaseText = "Claude 6.0 (" .. style .. ") searching"
     local lineCount = EngineCore.bestMoveOnly and 1 or TOP_MOVE_COUNT
 
     local hardLimit, softLimit = mode.timeLimit, mode.softLimit
@@ -9062,7 +9514,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
                 depth = snapshot.depth,
                 nodes = snapshot.nodes,
                 elapsed = snapshot.elapsed,
-                provider = "Claude 5.2 Gemini",
+                provider = "Claude 6.0",
                 phase = phaseText,
                 thinking = true,
             })
@@ -9078,9 +9530,9 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines)
     end
 
-    local provider = "Claude 5.2 Gemini Edition"
+    local provider = "Claude 6 Gemini Edition"
     if result and result.error then
-        warn("[Claude 5.2 Gemini] search error: " .. tostring(result.error))
+        warn("[Claude 6 Gemini] search error: " .. tostring(result.error))
     end
 
     local neededLines = math.min(lineCount, #rootMoves)
@@ -9146,7 +9598,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         elapsed = os.clock() - startedAt,
         timedOut = result ~= nil and result.timedOut == true,
         provider = provider,
-        engine = "Claude 5.2 Gemini Edition",
+        engine = "Claude 6 Gemini Edition",
         style = style,
         nps = result and result.nps or 0,
         opening = result and result.opening or nil,
@@ -9154,7 +9606,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         gambitPlayed = result and result.gambitPlayed or nil,
     }
 
-    if not cancelled() and provider == "Claude 5.2 Gemini Edition" then
+    if not cancelled() and provider == "Claude 6 Gemini Edition" then
         EngineCore.rememberAnalysis(board, selectedSide, modeName, candidates, info)
     end
 
@@ -9438,7 +9890,7 @@ function EngineCore.onOpponentTurn(sessionCtx, board, positionKey, side, modeNam
     task.spawn(function()
         local ok, err = pcall(EngineCore.ponderOpponentTurn, generation, sessionCtx, board, side, modeName)
         if not ok then
-            warn("[Claude 5.2 Gemini] ponder error: " .. tostring(err))
+            warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
         end
     end)
 end
@@ -9495,7 +9947,7 @@ function EngineCore.afterFinalDisplay(board, sessionCtx, candidates, searchInfo,
     task.spawn(function()
         local ok, err = pcall(EngineCore.ponderPredicted, generation, board, best, side, modeName)
         if not ok then
-            warn("[Claude 5.2 Gemini] ponder error: " .. tostring(err))
+            warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
         end
     end)
 end
@@ -10028,15 +10480,15 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
 end
 
 -- ============================================================================
--- Claude 5.2 Gemini Edition Full GUI & Responsive Mobile/Desktop Support
+-- Claude 6 Gemini Edition Full GUI & Responsive Mobile/Desktop Support
 -- ============================================================================
 local MobileSupport = {
-    BASE_MENU_WIDTH = 500,
-    BASE_MENU_HEIGHT = 560,
-    COLLAPSED_MENU_HEIGHT = 62,
+    BASE_MENU_WIDTH = 520,
+    BASE_MENU_HEIGHT = 600,
+    COLLAPSED_MENU_HEIGHT = 64,
     BASE_MENU_SCALE = 0.92,
     menuTargetScale = 0.92,
-    expandedFrameHeight = 560,
+    expandedFrameHeight = 600,
     responsiveViewportConnection = nil,
 }
 
@@ -10064,7 +10516,7 @@ function EngineCore.copyGameLog()
     if #EngineCore.gameLog == 0 then
         return false, 0
     end
-    local text = "Claude 5.2 Gemini Edition (RoChess) game log\n" .. table.concat(EngineCore.gameLog, "\n")
+    local text = "Claude 6 Gemini Edition (RoChess) game log\n" .. table.concat(EngineCore.gameLog, "\n")
     local copied = MobileSupport.tryCopyText(text)
     return copied and true or false, #EngineCore.gameLog
 end
@@ -10143,7 +10595,7 @@ end
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = GUI_NAME
-screenGui:SetAttribute("Build", "CLAUDE5_2_GEMINI_ROCHESS")
+screenGui:SetAttribute("Build", "CLAUDE6_GEMINI_ROCHESS")
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = false
 screenGui.DisplayOrder = 1500
@@ -10152,16 +10604,17 @@ screenGui.Parent = PlayerGui
 
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "Hub"
-mainFrame.Size = UDim2.fromOffset(500, 560)
+mainFrame.Size = UDim2.fromOffset(520, 600)
 mainFrame.Position = UDim2.fromOffset(35, 75)
-mainFrame.BackgroundColor3 = THEME.background
+mainFrame.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
+mainFrame.BackgroundTransparency = 0.04
 mainFrame.BorderSizePixel = 0
 mainFrame.ClipsDescendants = true
 mainFrame.Active = true
 mainFrame.Visible = false
 mainFrame.Parent = screenGui
 addCorner(mainFrame, 18)
-addStroke(mainFrame, Color3.fromRGB(120, 126, 171), 0.47, 1)
+addStroke(mainFrame, Color3.fromRGB(110, 140, 215), 0.42, 1.2)
 
 local menuScale = Instance.new("UIScale")
 menuScale.Scale = 0.92
@@ -10169,7 +10622,7 @@ menuScale.Parent = mainFrame
 
 local header = Instance.new("Frame")
 header.Name = "DragHeader"
-header.Size = UDim2.new(1, 0, 0, 62)
+header.Size = UDim2.new(1, 0, 0, 64)
 header.BackgroundColor3 = THEME.header
 header.BorderSizePixel = 0
 header.Active = true
@@ -10177,32 +10630,82 @@ header.Parent = mainFrame
 
 MobileSupport.headerGradient = Instance.new("UIGradient")
 MobileSupport.headerGradient.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(78, 46, 36)),
-    ColorSequenceKeypoint.new(0.55, Color3.fromRGB(38, 31, 36)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(24, 22, 28)),
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(36, 42, 68)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(26, 26, 36)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 20, 28)),
 })
-MobileSupport.headerGradient.Rotation = 8
+MobileSupport.headerGradient.Rotation = 10
 MobileSupport.headerGradient.Parent = header
 
 MobileSupport.titleLabel = createLabel(
-    header, "Title", "Claude <font color=\"#D97757\">5.2</font> <font size=\"11\" color=\"#7AA2F7\">Gemini Edition</font>",
-    UDim2.fromOffset(18, 0), UDim2.new(1, -116, 1, 0), 21, THEME.text, Enum.Font.GothamBold
+    header, "Title", "Claude <font color=\"#D97757\">6</font>  <font size=\"11\" color=\"#7AA2F7\">GEMINI EDITION</font>",
+    UDim2.fromOffset(18, 6), UDim2.new(1, -118, 0, 26), 21, THEME.text, Enum.Font.GothamBold
 )
 MobileSupport.titleLabel.ZIndex = 3
 MobileSupport.titleLabel.RichText = true
 
-local minimizeButton = createButton(header, "Minimize", "—", UDim2.new(1, -82, 0, 15), UDim2.fromOffset(28, 28), THEME.surface3)
+do
+    local headerLine = Instance.new("Frame")
+    headerLine.Name = "AccentLine"
+    headerLine.Position = UDim2.new(0, 0, 1, -1)
+    headerLine.Size = UDim2.new(1, 0, 0, 1)
+    headerLine.BackgroundColor3 = Color3.fromRGB(122, 162, 247)
+    headerLine.BackgroundTransparency = 0.65
+    headerLine.BorderSizePixel = 0
+    headerLine.Parent = header
+
+    local pillStrip = Instance.new("Frame")
+    pillStrip.Name = "HeaderPills"
+    pillStrip.Position = UDim2.fromOffset(18, 36)
+    pillStrip.Size = UDim2.new(1, -120, 0, 20)
+    pillStrip.BackgroundTransparency = 1
+    pillStrip.ZIndex = 3
+    pillStrip.Parent = header
+
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Horizontal
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = pillStrip
+
+    local function makePill(name, txt, bg, fg, order)
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = name
+        lbl.LayoutOrder = order
+        lbl.AutomaticSize = Enum.AutomaticSize.X
+        lbl.Size = UDim2.fromOffset(0, 18)
+        lbl.BackgroundColor3 = bg
+        lbl.BorderSizePixel = 0
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = "  " .. txt .. "  "
+        lbl.TextSize = 10
+        lbl.TextColor3 = fg
+        lbl.ZIndex = 4
+        lbl.Parent = pillStrip
+        addCorner(lbl, 6)
+        addStroke(lbl, Color3.new(1, 1, 1), 0.88, 1)
+        return lbl
+    end
+
+    MobileSupport.headerPills = {
+        fp = makePill("FPPill", "FP: OFF", Color3.fromRGB(34, 38, 52), THEME.muted, 1),
+        live = makePill("LivePill", "LIVE: ON", Color3.fromRGB(28, 72, 56), THEME.success, 2),
+        engine = makePill("EnginePill", "BLITZ • NORMAL", Color3.fromRGB(38, 48, 76), THEME.accent2, 3),
+    }
+end
+
+local minimizeButton = createButton(header, "Minimize", "—", UDim2.new(1, -82, 0, 18), UDim2.fromOffset(28, 28), THEME.surface3)
 minimizeButton.TextSize = 17
 minimizeButton.ZIndex = 4
 
-local closeButton = createButton(header, "Close", "×", UDim2.new(1, -46, 0, 15), UDim2.fromOffset(28, 28), Color3.fromRGB(105, 46, 65))
+local closeButton = createButton(header, "Close", "×", UDim2.new(1, -46, 0, 18), UDim2.fromOffset(28, 28), Color3.fromRGB(105, 46, 65))
 closeButton.TextSize = 16
 closeButton.ZIndex = 4
 
 local tabBar = Instance.new("Frame")
 tabBar.Name = "Tabs"
 tabBar.Position = UDim2.fromOffset(14, 72)
-tabBar.Size = UDim2.new(1, -28, 0, 36)
+tabBar.Size = UDim2.new(1, -28, 0, 34)
 tabBar.BackgroundTransparency = 1
 tabBar.Parent = mainFrame
 
@@ -10213,11 +10716,11 @@ local settingsTab = createButton(tabBar, "SettingsTab", "SETTINGS", UDim2.new(0.
 
 local contentHolder = Instance.new("ScrollingFrame")
 contentHolder.Name = "Content"
-contentHolder.Position = UDim2.fromOffset(14, 116)
-contentHolder.Size = UDim2.new(1, -28, 0, 394)
+contentHolder.Position = UDim2.fromOffset(14, 114)
+contentHolder.Size = UDim2.new(1, -28, 0, 434)
 contentHolder.BackgroundTransparency = 1
 contentHolder.BorderSizePixel = 0
-contentHolder.CanvasSize = UDim2.fromOffset(0, 394)
+contentHolder.CanvasSize = UDim2.fromOffset(0, 434)
 contentHolder.AutomaticCanvasSize = Enum.AutomaticSize.None
 contentHolder.ScrollingDirection = Enum.ScrollingDirection.Y
 contentHolder.ScrollBarThickness = 4
@@ -10229,27 +10732,27 @@ contentHolder.Parent = mainFrame
 
 local analyzePage = Instance.new("Frame")
 analyzePage.Name = "AnalyzePage"
-analyzePage.Size = UDim2.new(1, 0, 0, 394)
+analyzePage.Size = UDim2.new(1, 0, 0, 434)
 analyzePage.BackgroundTransparency = 1
 analyzePage.Parent = contentHolder
 
 local threatsPage = Instance.new("Frame")
 threatsPage.Name = "ThreatsPage"
-threatsPage.Size = UDim2.new(1, 0, 0, 394)
+threatsPage.Size = UDim2.new(1, 0, 0, 434)
 threatsPage.BackgroundTransparency = 1
 threatsPage.Visible = false
 threatsPage.Parent = contentHolder
 
 MobileSupport.reviewPage = Instance.new("Frame")
 MobileSupport.reviewPage.Name = "ReviewPage"
-MobileSupport.Size = UDim2.new(1, 0, 0, 394)
-MobileSupport.BackgroundTransparency = 1
-MobileSupport.Visible = false
-MobileSupport.Parent = contentHolder
+MobileSupport.reviewPage.Size = UDim2.new(1, 0, 0, 434)
+MobileSupport.reviewPage.BackgroundTransparency = 1
+MobileSupport.reviewPage.Visible = false
+MobileSupport.reviewPage.Parent = contentHolder
 
 local settingsPage = Instance.new("Frame")
 settingsPage.Name = "SettingsPage"
-settingsPage.Size = UDim2.new(1, 0, 0, 676)
+settingsPage.Size = UDim2.new(1, 0, 0, 718)
 settingsPage.BackgroundTransparency = 1
 settingsPage.Visible = false
 settingsPage.Parent = contentHolder
@@ -10265,22 +10768,28 @@ sideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
 local modeButton = createButton(MobileSupport.controlRow, "ModeButton", "MODE: BLITZ", UDim2.new(0.50, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), THEME.accent)
 local autoButton = createButton(MobileSupport.controlRow, "AutoButton", "AUTO: OFF", UDim2.new(0.78, 3, 0, 0), UDim2.new(0.22, -3, 1, 0), THEME.surface2)
 
-local openingLabel = createLabel(analyzePage, "Opening", "Opening: waiting for RoChess session", UDim2.fromOffset(2, 40), UDim2.new(1, -4, 0, 20), 12, THEME.muted, Enum.Font.GothamMedium)
+local openingLabel = createLabel(analyzePage, "Opening", "Opening: waiting for RoChess session", UDim2.fromOffset(2, 38), UDim2.new(1, -4, 0, 20), 12, THEME.muted, Enum.Font.GothamMedium)
 
-MobileSupport.evaluationPanel = createPanel(analyzePage, "EvaluationPanel", UDim2.fromOffset(0, 66), UDim2.new(1, 0, 0, 58))
-MobileSupport.evaluationTitle = createLabel(MobileSupport.evaluationPanel, "EvaluationTitle", "POSITION EVALUATION", UDim2.fromOffset(12, 5), UDim2.fromOffset(180, 18), 10, THEME.muted, Enum.Font.GothamBold)
+MobileSupport.evaluationPanel = createPanel(analyzePage, "EvaluationPanel", UDim2.fromOffset(0, 62), UDim2.new(1, 0, 0, 62))
+MobileSupport.evaluationTitle = createLabel(MobileSupport.evaluationPanel, "EvaluationTitle", "POSITION EVALUATION", UDim2.fromOffset(12, 6), UDim2.fromOffset(146, 18), 10, THEME.muted, Enum.Font.GothamBold)
 
-local evaluationText = createLabel(MobileSupport.evaluationPanel, "EvaluationText", "EQUAL", UDim2.new(1, -170, 0, 5), UDim2.fromOffset(158, 18), 11, THEME.text, Enum.Font.GothamBold)
+do
+    local wp = createLabel(MobileSupport.evaluationPanel, "WinPctLabel", "W 50% | B 50%", UDim2.new(0.5, -56, 0, 6), UDim2.fromOffset(112, 18), 10, THEME.accent2, Enum.Font.GothamBold)
+    wp.TextXAlignment = Enum.TextXAlignment.Center
+    MobileSupport.winPctLabel = wp
+end
+
+local evaluationText = createLabel(MobileSupport.evaluationPanel, "EvaluationText", "EQUAL", UDim2.new(1, -170, 0, 6), UDim2.fromOffset(158, 18), 11, THEME.text, Enum.Font.GothamBold)
 evaluationText.TextXAlignment = Enum.TextXAlignment.Right
 
 local evaluationBar = Instance.new("Frame")
-evaluationBar.Position = UDim2.fromOffset(12, 31)
-evaluationBar.Size = UDim2.new(1, -24, 0, 15)
+evaluationBar.Position = UDim2.fromOffset(12, 32)
+evaluationBar.Size = UDim2.new(1, -24, 0, 16)
 evaluationBar.BackgroundColor3 = THEME.blackBar
 evaluationBar.BorderSizePixel = 0
 evaluationBar.ClipsDescendants = true
 evaluationBar.Parent = MobileSupport.evaluationPanel
-addCorner(evaluationBar, 7)
+addCorner(evaluationBar, 8)
 
 local whiteEvaluationFill = Instance.new("Frame")
 whiteEvaluationFill.Position = UDim2.fromScale(0.5, 0)
@@ -10292,19 +10801,19 @@ whiteEvaluationFill.Parent = evaluationBar
 local evaluationMarker = Instance.new("Frame")
 evaluationMarker.AnchorPoint = Vector2.new(0.5, 0)
 evaluationMarker.Position = UDim2.fromScale(0.5, 0)
-evaluationMarker.Size = UDim2.fromOffset(2, 15)
+evaluationMarker.Size = UDim2.fromOffset(2, 16)
 evaluationMarker.BackgroundColor3 = THEME.accent2
 evaluationMarker.BorderSizePixel = 0
 evaluationMarker.Parent = evaluationBar
 
-MobileSupport.bestMovePanel = createPanel(analyzePage, "BestMovePanel", UDim2.fromOffset(0, 132), UDim2.new(1, 0, 0, 84))
-MobileSupport.bestBadge = createLabel(MobileSupport.bestMovePanel, "Badge", "BEST MOVE", UDim2.fromOffset(13, 7), UDim2.fromOffset(120, 16), 10, THEME.success, Enum.Font.GothamBold)
-local bestMoveText = createLabel(MobileSupport.bestMovePanel, "BestMove", "-- → --", UDim2.fromOffset(13, 22), UDim2.fromOffset(210, 32), 24, THEME.text, Enum.Font.GothamBold)
-local bestNotationText = createLabel(MobileSupport.bestMovePanel, "BestNotation", "--", UDim2.new(1, -104, 0, 21), UDim2.fromOffset(88, 32), 22, THEME.accent2, Enum.Font.GothamBold)
+MobileSupport.bestMovePanel = createPanel(analyzePage, "BestMovePanel", UDim2.fromOffset(0, 132), UDim2.new(1, 0, 0, 80))
+MobileSupport.bestBadge = createLabel(MobileSupport.bestMovePanel, "Badge", "BEST MOVE", UDim2.fromOffset(13, 6), UDim2.fromOffset(140, 16), 10, THEME.success, Enum.Font.GothamBold)
+local bestMoveText = createLabel(MobileSupport.bestMovePanel, "BestMove", "-- → --", UDim2.fromOffset(13, 21), UDim2.fromOffset(216, 30), 23, THEME.text, Enum.Font.GothamBold)
+local bestNotationText = createLabel(MobileSupport.bestMovePanel, "BestNotation", "--", UDim2.new(1, -104, 0, 20), UDim2.fromOffset(88, 30), 22, THEME.accent2, Enum.Font.GothamBold)
 bestNotationText.TextXAlignment = Enum.TextXAlignment.Right
-local expectedReplyText = createLabel(MobileSupport.bestMovePanel, "ExpectedReply", "Expected reply: --", UDim2.fromOffset(13, 54), UDim2.new(1, -26, 0, 20), 11, THEME.muted, Enum.Font.Gotham)
+local expectedReplyText = createLabel(MobileSupport.bestMovePanel, "ExpectedReply", "Expected reply: --", UDim2.fromOffset(13, 52), UDim2.new(1, -26, 0, 20), 11, THEME.muted, Enum.Font.Gotham)
 
-MobileSupport.topMovesTitle = createLabel(analyzePage, "TopMovesTitle", "TOP 3 CHOICES — click one to preview it", UDim2.fromOffset(2, 223), UDim2.new(1, -4, 0, 18), 10, THEME.muted, Enum.Font.GothamBold)
+MobileSupport.topMovesTitle = createLabel(analyzePage, "TopMovesTitle", "TOP 3 CHOICES — click one to preview it", UDim2.fromOffset(2, 218), UDim2.new(1, -4, 0, 16), 10, THEME.muted, Enum.Font.GothamBold)
 
 local moveRows = {}
 for index = 1, TOP_MOVE_COUNT do
@@ -10312,7 +10821,7 @@ for index = 1, TOP_MOVE_COUNT do
         analyzePage,
         "MoveRow" .. tostring(index),
         tostring(index) .. ". Waiting for analysis...",
-        UDim2.fromOffset(0, 245 + (index - 1) * 38),
+        UDim2.fromOffset(0, 238 + (index - 1) * 38),
         UDim2.new(1, 0, 0, 32),
         index == 1 and THEME.surface3 or THEME.surface2
     )
@@ -10322,7 +10831,31 @@ for index = 1, TOP_MOVE_COUNT do
     moveRows[index] = row
 end
 
-local analyzeButton = createButton(analyzePage, "AnalyzeButton", "ANALYZE LIVE BOARD", UDim2.fromOffset(0, 361), UDim2.new(1, 0, 0, 33), THEME.accent)
+do
+    local livePanel = createPanel(analyzePage, "LiveReviewHud", UDim2.fromOffset(0, 354), UDim2.new(1, 0, 0, 32))
+    livePanel.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+    local badge = Instance.new("TextLabel")
+    badge.Name = "LiveBadge"
+    badge.Position = UDim2.fromOffset(8, 6)
+    badge.Size = UDim2.fromOffset(62, 20)
+    badge.BackgroundColor3 = THEME.accent2
+    badge.BorderSizePixel = 0
+    badge.Font = Enum.Font.GothamBold
+    badge.Text = "LIVE"
+    badge.TextSize = 10
+    badge.TextColor3 = Color3.new(1, 1, 1)
+    badge.Parent = livePanel
+    addCorner(badge, 6)
+
+    local infoLbl = createLabel(livePanel, "LiveInfo", "Live Review: waiting for moves...", UDim2.fromOffset(78, 0), UDim2.new(1, -86, 1, 0), 11, THEME.text, Enum.Font.GothamMedium)
+    MobileSupport.liveHud = {
+        panel = livePanel,
+        badge = badge,
+        info = infoLbl,
+    }
+end
+
+local analyzeButton = createButton(analyzePage, "AnalyzeButton", "ANALYZE LIVE BOARD", UDim2.fromOffset(0, 392), UDim2.new(1, 0, 0, 38), THEME.accent)
 analyzeButton.TextSize = 13
 
 MobileSupport.analyzeGradient = Instance.new("UIGradient")
@@ -10356,8 +10889,19 @@ targetText.TextWrapped = true
 
 do
     local rp = MobileSupport.reviewPage
-    local startBtn = createButton(rp, "ReviewStartButton", "REVIEW GAME", UDim2.fromOffset(0, 0), UDim2.new(0.58, -4, 0, 34), THEME.accent)
-    local srcBtn = createButton(rp, "ReviewSourceButton", "ENGINE: AUTO (SF)", UDim2.new(0.58, 4, 0, 0), UDim2.new(0.42, -4, 0, 34), THEME.surface3)
+    local startBtn = createButton(rp, "ReviewStartButton", "REVIEW GAME", UDim2.fromOffset(0, 0), UDim2.new(0.46, -4, 0, 34), THEME.accent)
+    local srcBtn = createButton(rp, "ReviewSourceButton", "ENGINE: AUTO (SF/LI)", UDim2.new(0.46, 2, 0, 0), UDim2.new(0.34, -4, 0, 34), THEME.surface3)
+    srcBtn.TextScaled = true
+    local srcCons = Instance.new("UITextSizeConstraint")
+    srcCons.MaxTextSize = 12
+    srcCons.MinTextSize = 8
+    srcCons.Parent = srcBtn
+    local liveBtn = createButton(rp, "LiveToggleButton", "LIVE: ON", UDim2.new(0.80, 2, 0, 0), UDim2.new(0.20, -2, 0, 34), THEME.success)
+    liveBtn.TextScaled = true
+    local liveCons = Instance.new("UITextSizeConstraint")
+    liveCons.MaxTextSize = 12
+    liveCons.MinTextSize = 8
+    liveCons.Parent = liveBtn
     local statusLbl = createLabel(rp, "ReviewStatus", "Finish or play a game, then press REVIEW GAME.", UDim2.fromOffset(2, 38), UDim2.new(1, -4, 0, 18), 11, THEME.muted, Enum.Font.GothamMedium)
 
     local summaryPanel = createPanel(rp, "ReviewSummaryPanel", UDim2.fromOffset(0, 60), UDim2.new(1, 0, 0, 58))
@@ -10396,7 +10940,7 @@ do
     local nextBtn = createButton(navRow, "NextPly", ">", UDim2.new(0.66, 2, 0, 0), UDim2.new(0.18, -4, 1, 0), THEME.surface3)
     local lastBtn = createButton(navRow, "LastPly", ">|", UDim2.new(0.84, 2, 0, 0), UDim2.new(0.16, -2, 1, 0), THEME.surface3)
 
-    local listPanel = createPanel(rp, "ReviewMoveListPanel", UDim2.fromOffset(0, 254), UDim2.new(1, 0, 0, 140))
+    local listPanel = createPanel(rp, "ReviewMoveListPanel", UDim2.fromOffset(0, 254), UDim2.new(1, 0, 0, 180))
     local movesScroll = Instance.new("ScrollingFrame")
     movesScroll.Name = "MovesScroll"
     movesScroll.Position = UDim2.fromOffset(6, 6)
@@ -10419,6 +10963,7 @@ do
     MobileSupport.reviewUi = {
         startBtn = startBtn,
         srcBtn = srcBtn,
+        liveBtn = liveBtn,
         statusLbl = statusLbl,
         accLbl = accLbl,
         countsLbl = countsLbl,
@@ -10437,7 +10982,7 @@ do
 end
 
 createLabel(settingsPage, "SettingsTitle", "HUB SETTINGS", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
-local settingsPanel = createPanel(settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 458))
+local settingsPanel = createPanel(settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 502))
 
 local settingsSideButton = createButton(settingsPanel, "SideSetting", "PLAYING COLOR: WHITE", UDim2.fromOffset(12, 12), UDim2.new(1, -24, 0, 36), Color3.fromRGB(196, 200, 216))
 settingsSideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
@@ -10457,23 +11002,24 @@ createButton(settingsPanel, "CopyLogSwitch", "COPY GAME LOG", UDim2.fromOffset(1
 createButton(settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG", UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 createButton(settingsPanel, "FairPlaySwitch", "FAIR PLAY: OFF", UDim2.fromOffset(12, 364), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
 createButton(settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY STYLE): ON", UDim2.new(0.5, 6, 0, 364), UDim2.new(0.5, -18, 0, 36), THEME.success)
-createButton(settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+createButton(settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF/LI)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
 createButton(settingsPanel, "FairPlayTestSwitch", "TEST FAIR PLAY", UDim2.new(0.5, 6, 0, 408), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(settingsPanel, "LiveReviewSwitch", "LIVE REVIEW: ON", UDim2.fromOffset(12, 452), UDim2.new(1, -24, 0, 36), THEME.success)
 
-MobileSupport.modeInfoPanel = createPanel(settingsPage, "ModeInfo", UDim2.fromOffset(0, 498), UDim2.new(1, 0, 0, 168))
+MobileSupport.modeInfoPanel = createPanel(settingsPage, "ModeInfo", UDim2.fromOffset(0, 542), UDim2.new(1, 0, 0, 168))
 local modeInfoText = createLabel(
     MobileSupport.modeInfoPanel,
     "ModeInfoText",
-    "INSTANT • quick answers, high-speed search\nBLITZ • deeper tactical search and higher NPS\nDEEP • maximum Grandmaster search depth\nSTYLE • 13 styles (Normal + all styles can play gambits when enabled)\nFAIR PLAY • advisory-only natural think pacing + bounded candidate variance (Off = max strength)\nREVIEW • standalone Stockfish API / Claude 5.2 game review with Great (!) & Brilliant (!!) animations\nBOOK • 210+ named opening lines incl. Alien, Martian, Danish, Halloween & Englund gambits",
+    "CLAUDE 6 ENGINE • ProbCut + History Leaf Pruning + 32K Incremental Pawn Hash + Precomputed Tables\nINSTANT / BLITZ / DEEP • high-NPS iterative deepening with Grandmaster depth\nSTYLE • 13 styles (Normal + all styles can play gambits when enabled)\nFAIR PLAY • advisory-only natural think pacing + bounded candidate variance (Off = max strength)\nLIVE & POST-GAME REVIEW • Auto (SF/Lichess), Stockfish, Lichess Cloud, or Local C6 + Great (!) & Brilliant (!!) anims\nBOOK • 210+ named opening lines incl. Alien, Martian, Danish, Halloween & Englund gambits",
     UDim2.fromOffset(13, 8), UDim2.new(1, -26, 1, -16), 11, THEME.muted, Enum.Font.Gotham
 )
 modeInfoText.TextWrapped = true
 modeInfoText.TextYAlignment = Enum.TextYAlignment.Top
 
-local footerStatus = createLabel(mainFrame, "FooterStatus", "Ready — join a RoChess game and press Analyze.", UDim2.fromOffset(16, 516), UDim2.new(1, -164, 0, 27), 11, THEME.muted, Enum.Font.Gotham)
+local footerStatus = createLabel(mainFrame, "FooterStatus", "Ready — join a RoChess game and press Analyze.", UDim2.fromOffset(16, 556), UDim2.new(1, -164, 0, 28), 11, THEME.muted, Enum.Font.Gotham)
 footerStatus.TextWrapped = true
 
-createButton(mainFrame, "CopyLinkButton", "COPY LINK", UDim2.new(1, -128, 0, 516), UDim2.fromOffset(112, 27), THEME.accent)
+createButton(mainFrame, "CopyLinkButton", "COPY LINK", UDim2.new(1, -128, 0, 556), UDim2.fromOffset(112, 28), THEME.accent)
 mainFrame.CopyLinkButton.TextSize = 11
 mainFrame.CopyLinkButton.ZIndex = 6
 
@@ -10494,10 +11040,10 @@ local analyzing = false
 local menuVisible = true
 local collapsed = false
 local activeTab = "Analyze"
-local CONTENT_PAGE_HEIGHTS = { Analyze = 394, Threats = 394, Review = 394, Settings = 676 }
+local CONTENT_PAGE_HEIGHTS = { Analyze = 434, Threats = 434, Review = 434, Settings = 718 }
 
 local function updateContentScrolling(resetPosition)
-    local pageHeight = CONTENT_PAGE_HEIGHTS[activeTab] or 394
+    local pageHeight = CONTENT_PAGE_HEIGHTS[activeTab] or 434
     contentHolder.CanvasSize = UDim2.fromOffset(0, pageHeight)
     local holderHeight = contentHolder.AbsoluteSize.Y
     if holderHeight <= 1 then
@@ -10577,6 +11123,9 @@ function EngineCore.refreshBoardEffectsAfterWindowFocus(token)
         end
         EngineCore.ReviewSystem.syncBoardForCurrentPly()
     else
+        if RoChessAdapter.liveReviewOverlayGui then
+            RoChessAdapter.liveReviewOverlayGui.Enabled = EngineCore.ReviewSystem and EngineCore.ReviewSystem.liveEnabled == true
+        end
         if lastCandidates[previewedCandidateIndex] and lastSessionCtx then
             EngineCore.renderBoardEffects(lastSessionCtx, lastCandidates, previewedCandidateIndex)
         elseif EngineCore.premove.move and lastSessionCtx then
@@ -10584,6 +11133,9 @@ function EngineCore.refreshBoardEffectsAfterWindowFocus(token)
         end
         if RoChessAdapter.overlayGui then
             RoChessAdapter.overlayGui.Enabled = true
+        end
+        if EngineCore.ReviewSystem then
+            EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
         end
     end
 end
@@ -10600,6 +11152,9 @@ trackConnection(UserInputService.WindowFocusReleased:Connect(function()
     end
     if RoChessAdapter.reviewOverlayGui then
         RoChessAdapter.reviewOverlayGui.Enabled = false
+    end
+    if RoChessAdapter.liveReviewOverlayGui then
+        RoChessAdapter.liveReviewOverlayGui.Enabled = false
     end
 end))
 
@@ -10751,7 +11306,30 @@ local function setEvaluationBar(score)
         { Position = UDim2.fromScale(1 - ratio, 0) }
     ):Play()
     evaluationText.Text = formatScore(score)
+    if MobileSupport.winPctLabel and EngineCore.ReviewSystem then
+        local wPct = math.floor(EngineCore.ReviewSystem.winPct(score) + 0.5)
+        MobileSupport.winPctLabel.Text = string.format("W %d%% | B %d%%", wPct, 100 - wPct)
+    end
     RoChessAdapter.pushEval(RoChessAdapter.getSession(), score)
+end
+
+function MobileSupport.updateHeaderPills()
+    local pills = MobileSupport.headerPills
+    if not pills then
+        return
+    end
+    local fpMode = EngineCore.FairPlay and EngineCore.FairPlay.mode or "Off"
+    pills.fp.Text = "  FP: " .. string.upper(fpMode) .. "  "
+    pills.fp.BackgroundColor3 = fpMode == "Off" and Color3.fromRGB(34, 38, 52)
+        or (fpMode == "Balanced" and Color3.fromRGB(34, 62, 104) or Color3.fromRGB(92, 68, 28))
+    pills.fp.TextColor3 = fpMode == "Off" and THEME.muted or THEME.text
+
+    local liveOn = EngineCore.ReviewSystem and EngineCore.ReviewSystem.liveEnabled ~= false
+    pills.live.Text = liveOn and "  LIVE: ON  " or "  LIVE: OFF  "
+    pills.live.BackgroundColor3 = liveOn and Color3.fromRGB(28, 72, 56) or Color3.fromRGB(48, 38, 44)
+    pills.live.TextColor3 = liveOn and THEME.success or THEME.muted
+
+    pills.engine.Text = "  " .. string.upper(engineMode) .. " • " .. string.upper(EngineCore.enginePreference or "Normal") .. "  "
 end
 
 local function updateSideButtons()
@@ -10768,6 +11346,7 @@ end
 local function updateModeButtons()
     modeButton.Text = "MODE: " .. string.upper(engineMode)
     settingsModeButton.Text = "MODE: " .. string.upper(engineMode)
+    MobileSupport.updateHeaderPills()
 end
 
 local function updateEnginePreferenceButton()
@@ -10793,6 +11372,7 @@ local function updateEnginePreferenceButton()
     else
         button.BackgroundColor3 = THEME.accent
     end
+    MobileSupport.updateHeaderPills()
 end
 
 local function updateEloSkillButton()
@@ -10838,8 +11418,12 @@ local function refreshReviewUi()
     end
     ui.startBtn.Text = rs.reviewing and "STOP REVIEW" or "REVIEW GAME"
     ui.startBtn.BackgroundColor3 = rs.reviewing and THEME.danger or THEME.accent
-    ui.srcBtn.Text = rs.sourceMode == "Auto" and "ENGINE: AUTO (SF)" or "ENGINE: LOCAL"
-    ui.srcBtn.BackgroundColor3 = rs.sourceMode == "Auto" and THEME.accent2 or THEME.surface3
+    ui.srcBtn.Text = "ENGINE: " .. rs.sourceDisplayLabel()
+    ui.srcBtn.BackgroundColor3 = rs.sourceMode == "Local" and THEME.surface3 or THEME.accent2
+    if ui.liveBtn then
+        ui.liveBtn.Text = rs.liveEnabled and "LIVE: ON" or "LIVE: OFF"
+        ui.liveBtn.BackgroundColor3 = rs.liveEnabled and THEME.success or THEME.surface2
+    end
     ui.statusLbl.Text = rs.progressText or "Ready"
 
     local sum = rs.summarise()
@@ -10942,6 +11526,25 @@ local function refreshReviewUi()
     end
 end
 EngineCore.ReviewSystem.onUiRefresh = refreshReviewUi
+EngineCore.ReviewSystem.onLiveUiRefresh = function()
+    local hud = MobileSupport.liveHud
+    local rs = EngineCore.ReviewSystem
+    if not hud or not rs then
+        return
+    end
+    if not rs.liveEnabled then
+        hud.badge.Text = "OFF"
+        hud.badge.BackgroundColor3 = THEME.surface3
+        hud.info.Text = "Live Review is paused (enable in REVIEW or SETTINGS)."
+    else
+        local rec = rs.liveLastRec
+        local sty = rec and EngineCore.ReviewAnimator and EngineCore.ReviewAnimator.CLS_STYLES[rec.cls] or nil
+        hud.badge.Text = (sty and sty.sym ~= "" and sty.sym) or (sty and string.upper(sty.short) or "LIVE")
+        hud.badge.BackgroundColor3 = (sty and sty.color) or THEME.accent2
+        hud.info.Text = rs.liveStatusText or "Live Review: waiting for moves..."
+    end
+    MobileSupport.updateHeaderPills()
+end
 
 local function selectTab(tabName)
     local previousTab = activeTab
@@ -10959,6 +11562,7 @@ local function selectTab(tabName)
 
     if tabName == "Review" then
         EngineCore.ReviewSystem.active = true
+        EngineCore.ReviewSystem.clearLiveVisuals(false)
         hideBoardEffects()
         if not EngineCore.ReviewSystem.reviewing and #EngineCore.ReviewSystem.moves == 0 then
             local g = EngineCore.ReviewSystem.resolveTargetGame()
@@ -10991,6 +11595,7 @@ local function selectTab(tabName)
         elseif EngineCore.premove.move and lastSessionCtx then
             EngineCore.renderBoardEffects(lastSessionCtx, {}, 1)
         end
+        EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
     end
 end
 
@@ -11523,7 +12128,7 @@ local function runAnalysis(generation)
         progressInfo = progressInfo or {}
         local depthText = (progressInfo.depth or 0) > 0 and (" • depth " .. tostring(progressInfo.depth)) or ""
         local nodeText = (progressInfo.nodes or 0) > 0 and (" • " .. tostring(progressInfo.nodes) .. " nodes") or ""
-        analyzeButton.Text = (progressInfo.provider or "CLAUDE 5.2") .. " THINKING..."
+        analyzeButton.Text = (progressInfo.provider or "CLAUDE 6.0") .. " THINKING..."
         setStatus((progressInfo.phase or "Searching") .. depthText .. nodeText, THEME.accent2)
     end
 
@@ -11711,7 +12316,7 @@ local function runAnalysis(generation)
             string.format(
                 "RoChess ply %d • %s • depth %d • %d nodes • %.2fs%s",
                 startPly,
-                searchInfo.planned and "Pre-planned" or (searchInfo.provider or "Claude 5.2 Gemini Edition"),
+                searchInfo.planned and "Pre-planned" or (searchInfo.provider or "Claude 6 Gemini Edition"),
                 tonumber(searchInfo.depth) or 0,
                 tonumber(searchInfo.nodes) or 0,
                 tonumber(searchInfo.elapsed) or 0,
@@ -11747,7 +12352,7 @@ local function startAnalysis()
             analyzeButton.Active = true
             analyzeButton.Text = "ANALYZE LIVE BOARD"
             setStatus("Analysis error: " .. tostring(errorMessage), THEME.danger)
-            warn("[Claude 5.2 Gemini]", errorMessage)
+            warn("[Claude 6 Gemini]", errorMessage)
         end
     end)
 end
@@ -11794,7 +12399,7 @@ local function cycleEnginePreference()
     EngineCore.enginePreference = order[currentIndex]
     updateEnginePreferenceButton()
     lastAnalyzedSignature = nil
-    local description = Claude1.STYLE_INFO[EngineCore.enginePreference] or "Claude 5.2 Gemini Edition"
+    local description = Claude1.STYLE_INFO[EngineCore.enginePreference] or "Claude 6 Gemini Edition"
     setStatus("Style: " .. description, THEME.accent2)
 end
 
@@ -11895,9 +12500,43 @@ local function updateClaudeButtons()
     panel.GambitAnyStyleSwitch.Text = gambitsAny and "GAMBITS (ANY STYLE): ON" or "GAMBITS (ANY STYLE): OFF"
     panel.GambitAnyStyleSwitch.BackgroundColor3 = gambitsAny and THEME.success or THEME.surface2
 
-    local revSrc = EngineCore.ReviewSystem and EngineCore.ReviewSystem.sourceMode or "Auto"
-    panel.ReviewSourceSwitch.Text = revSrc == "Auto" and "REVIEW: AUTO (SF)" or "REVIEW: LOCAL"
-    panel.ReviewSourceSwitch.BackgroundColor3 = revSrc == "Auto" and THEME.accent2 or THEME.surface3
+    local rs = EngineCore.ReviewSystem
+    local revSrc = rs and rs.sourceMode or "Auto"
+    panel.ReviewSourceSwitch.Text = "REVIEW: " .. (rs and rs.sourceDisplayLabel(revSrc) or "AUTO (SF/LI)")
+    panel.ReviewSourceSwitch.BackgroundColor3 = revSrc == "Local" and THEME.surface3 or THEME.accent2
+
+    if panel:FindFirstChild("LiveReviewSwitch") then
+        local liveOn = rs and rs.liveEnabled ~= false
+        panel.LiveReviewSwitch.Text = liveOn and "LIVE REVIEW: ON" or "LIVE REVIEW: OFF"
+        panel.LiveReviewSwitch.BackgroundColor3 = liveOn and THEME.success or THEME.surface2
+    end
+    MobileSupport.updateHeaderPills()
+    if rs and type(rs.onLiveUiRefresh) == "function" then
+        rs.onLiveUiRefresh()
+    end
+end
+
+local function cycleReviewSource()
+    local rs = EngineCore.ReviewSystem
+    local order = rs.sourceOrder or { "Auto", "Stockfish", "Lichess", "Local" }
+    local idx = table.find(order, rs.sourceMode) or 1
+    rs.sourceMode = order[(idx % #order) + 1]
+    updateClaudeButtons()
+    refreshReviewUi()
+    setStatus("Review engine set to " .. rs.sourceDisplayLabel(rs.sourceMode) .. ".", THEME.accent2)
+end
+
+local function toggleLiveReview()
+    local rs = EngineCore.ReviewSystem
+    rs.liveEnabled = not rs.liveEnabled
+    if not rs.liveEnabled then
+        rs.clearLiveVisuals(false)
+    else
+        rs.renderCurrentLiveAnnotation(false)
+    end
+    updateClaudeButtons()
+    refreshReviewUi()
+    setStatus(rs.liveEnabled and "Live game review enabled." or "Live game review paused.", THEME.accent2)
 end
 
 do
@@ -11910,23 +12549,16 @@ do
             else
                 local started = EngineCore.ReviewSystem.startReview()
                 if started then
-                    setStatus("Reviewing game with Stockfish API / Claude 5.2...", THEME.accent2)
+                    setStatus("Reviewing game with " .. EngineCore.ReviewSystem.sourceDisplayLabel() .. "...", THEME.accent2)
                 else
                     setStatus(EngineCore.ReviewSystem.progressText, THEME.warning)
                 end
             end
         end)
-        ui.srcBtn.Activated:Connect(function()
-            EngineCore.ReviewSystem.sourceMode = EngineCore.ReviewSystem.sourceMode == "Auto" and "Local" or "Auto"
-            updateClaudeButtons()
-            refreshReviewUi()
-            setStatus(
-                EngineCore.ReviewSystem.sourceMode == "Auto"
-                    and "Review source: Stockfish API (with Claude 5.2 fallback)."
-                    or "Review source: Local Claude 5.2 MultiPV.",
-                THEME.accent2
-            )
-        end)
+        ui.srcBtn.Activated:Connect(cycleReviewSource)
+        if ui.liveBtn then
+            ui.liveBtn.Activated:Connect(toggleLiveReview)
+        end
         ui.firstBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly(0) end)
         ui.prevBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly((EngineCore.ReviewSystem.viewPly or 0) - 1) end)
         ui.nextBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly((EngineCore.ReviewSystem.viewPly or 0) + 1) end)
@@ -11960,22 +12592,13 @@ settingsPanel.GambitAnyStyleSwitch.Activated:Connect(function()
     )
 end)
 
-settingsPanel.ReviewSourceSwitch.Activated:Connect(function()
-    EngineCore.ReviewSystem.sourceMode = EngineCore.ReviewSystem.sourceMode == "Auto" and "Local" or "Auto"
-    updateClaudeButtons()
-    refreshReviewUi()
-    setStatus(
-        EngineCore.ReviewSystem.sourceMode == "Auto"
-            and "Review engine: Stockfish API primary + Claude 5.2 fallback."
-            or "Review engine: Local Claude 5.2 MultiPV.",
-        THEME.accent2
-    )
-end)
+settingsPanel.ReviewSourceSwitch.Activated:Connect(cycleReviewSource)
+settingsPanel.LiveReviewSwitch.Activated:Connect(toggleLiveReview)
 
 settingsPanel.FairPlayTestSwitch.Activated:Connect(function()
     local res = EngineCore.FairPlay.runSelfTest()
     setStatus(res.summary, res.passed and THEME.success or THEME.danger)
-    print("[Claude 5.2 FairPlay Test]", res.summary)
+    print("[Claude 6 FairPlay Test]", res.summary)
 end)
 
 local function redisplayCandidates()
@@ -12035,10 +12658,13 @@ settingsPanel.NewGameSwitch.Activated:Connect(function()
     EngineCore.analysisPlanCache, EngineCore.analysisPlanOrder = {}, {}
     lastAnalyzedSignature = nil
     RoChessAdapter.lastPushedEval = nil
+    if EngineCore.ReviewSystem then
+        EngineCore.ReviewSystem.clearLiveVisuals(true)
+    end
     if not Claude1.isRunning() then
         Claude1.clearHash()
     end
-    setStatus("Claude 5.2 Gemini Edition memory cleared for a new game.", THEME.accent2)
+    setStatus("Claude 6 Gemini Edition memory cleared for a new game.", THEME.accent2)
 end)
 
 settingsPanel.CopyLogSwitch.Activated:Connect(function()
@@ -12192,9 +12818,11 @@ registerCleanup(function()
     EngineCore.cancelPonder(true)
     if EngineCore.ReviewSystem then
         EngineCore.ReviewSystem.stopReview()
+        EngineCore.ReviewSystem.clearLiveVisuals(true)
     end
     if EngineCore.ReviewAnimator then
         EngineCore.ReviewAnimator.clearBoardVisuals()
+        EngineCore.ReviewAnimator.clearLiveVisuals()
     end
     RoChessAdapter.clearAllBoardEffects()
     if RoChessAdapter.overlayGui then
@@ -12204,6 +12832,10 @@ registerCleanup(function()
     if RoChessAdapter.reviewOverlayGui then
         RoChessAdapter.reviewOverlayGui:Destroy()
         RoChessAdapter.reviewOverlayGui = nil
+    end
+    if RoChessAdapter.liveReviewOverlayGui then
+        RoChessAdapter.liveReviewOverlayGui:Destroy()
+        RoChessAdapter.liveReviewOverlayGui = nil
     end
     if screenGui then
         screenGui:Destroy()
@@ -12277,6 +12909,9 @@ task.spawn(function()
                 cachedSnapshot = nil
                 if not (EngineCore.ReviewSystem and EngineCore.ReviewSystem.active) then
                     hideBoardEffects()
+                    if EngineCore.ReviewSystem then
+                        EngineCore.ReviewSystem.clearLiveVisuals(true)
+                    end
                 end
             end
             if EngineCore.ReviewSystem and EngineCore.ReviewSystem.active then
@@ -12319,6 +12954,9 @@ task.spawn(function()
             lastCandidates = {}
             lastSearchInfo = nil
             MobileSupport.clearSuggestionWatch()
+            if EngineCore.ReviewSystem then
+                EngineCore.ReviewSystem.clearLiveVisuals(true)
+            end
             if not Claude1.isRunning() then
                 Claude1.clearHash()
             end
@@ -12411,8 +13049,16 @@ task.spawn(function()
             trackedViewPly = viewPly
             if viewPly ~= nil and viewPly ~= ply then
                 hideBoardEffects()
-            elseif lastCandidates[previewedCandidateIndex] and lastSessionCtx then
-                EngineCore.renderBoardEffects(lastSessionCtx, lastCandidates, previewedCandidateIndex)
+                if EngineCore.ReviewAnimator then
+                    EngineCore.ReviewAnimator.clearLiveVisuals()
+                end
+            else
+                if lastCandidates[previewedCandidateIndex] and lastSessionCtx then
+                    EngineCore.renderBoardEffects(lastSessionCtx, lastCandidates, previewedCandidateIndex)
+                end
+                if EngineCore.ReviewSystem then
+                    EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
+                end
             end
         else
             -- Refresh 2D overlay badges/tags cleanly if RoChess board frame moved, resized, or flipped
@@ -12430,14 +13076,24 @@ task.spawn(function()
                 RoChessAdapter.lastBoardGeomKey = geomKey
                 if EngineCore.ReviewSystem and EngineCore.ReviewSystem.active then
                     EngineCore.ReviewSystem.syncBoardForCurrentPly()
-                elseif (viewPly == nil or viewPly == ply) and lastSessionCtx then
-                    if lastCandidates[previewedCandidateIndex] then
-                        EngineCore.renderBoardEffects(lastSessionCtx, lastCandidates, previewedCandidateIndex)
-                    elseif EngineCore.premove.move then
-                        EngineCore.renderBoardEffects(lastSessionCtx, {}, 1)
+                else
+                    if (viewPly == nil or viewPly == ply) and lastSessionCtx then
+                        if lastCandidates[previewedCandidateIndex] then
+                            EngineCore.renderBoardEffects(lastSessionCtx, lastCandidates, previewedCandidateIndex)
+                        elseif EngineCore.premove.move then
+                            EngineCore.renderBoardEffects(lastSessionCtx, {}, 1)
+                        end
+                    end
+                    if EngineCore.ReviewSystem then
+                        EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
                     end
                 end
             end
+        end
+
+        -- Trigger incremental Live Move Review (Auto/Stockfish/Lichess/Local) when active
+        if EngineCore.ReviewSystem then
+            EngineCore.ReviewSystem.onLiveSessionTick(session)
         end
 
         -- 5) Auto-analyze or ponder when enabled on the cached snapshot (no redundant FEN parsing)
@@ -12487,12 +13143,13 @@ setEvaluationBar(0)
 setMenuVisible(true)
 
 print(
-    "[Claude 5.2 Gemini Edition RoChess] Initialized successfully —",
+    "[Claude 6 Gemini Edition RoChess] Initialized successfully —",
     "Engine:", Claude1.NAME .. " v" .. Claude1.VERSION,
     "| Mode:", engineMode,
     "| Style:", EngineCore.enginePreference,
     "| Elo Skill:", EngineCore.eloSkill,
     "| FairPlay:", EngineCore.FairPlay and EngineCore.FairPlay.mode or "Off",
+    "| LiveReview:", EngineCore.ReviewSystem and tostring(EngineCore.ReviewSystem.liveEnabled ~= false) or "false",
     "| Gambits (Any Style):", tostring(EngineCore.allowGambitsAnyStyle ~= false),
     "| Hotkeys: H = menu, G = analyze, Left/Right = review"
 )
