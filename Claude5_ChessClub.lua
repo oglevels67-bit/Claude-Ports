@@ -1,9 +1,9 @@
 --[[
-    Claude 5.1 Gemini Edition (Chess Club Edition) — Full Self-Contained Chess Engine & Hub
-    Native Chess Club 3D/2D scanner & overlay hub powered by Claude 5.1 Gemini Edition (v5.1).
-    Upgraded v5.1 engine: expanded 512K TT & 131K eval cache, higher NPS throughput,
-    deeper Instant/Blitz/Deep search profiles, enhanced positional evaluation,
-    210+ named opening & gambit lines, and hardened castling arrow resolution.
+    Claude 6 Gemini Edition (Chess Club Edition) — Full Self-Contained Chess Engine & Hub
+    Native Chess Club 3D/2D scanner & overlay hub powered by Claude 6 Gemini Edition (v6.0).
+    Upgraded v6.0 engine: precomputed mailbox tables, 32K incremental pawn hash, ProbCut,
+    history leaf pruning, 82% frame budget throughput, reworked live + post-game review
+    (Stockfish / Lichess / Local), docked live 2D eval bar, Fair Play, & dark-glass cockpit UI.
 ]]
 
 if not game:IsLoaded() then
@@ -23,7 +23,7 @@ end
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-    error("[Claude 5.1 Gemini] Chess Club Hub must run in a Roblox client environment.")
+    error("[Claude 6 Gemini] Chess Club Hub must run in a Roblox client environment.")
 end
 
 local HUB = (function()
@@ -39,7 +39,7 @@ local HUB = (function()
     if type(env.__Claude5ChessClubShutdown) == "function" then
         local ok, err = pcall(env.__Claude5ChessClubShutdown)
         if not ok then
-            warn("[Claude 5.1 Gemini] Previous instance cleanup warning: " .. tostring(err))
+            warn("[Claude 6 Gemini] Previous instance cleanup warning: " .. tostring(err))
         end
     end
 
@@ -67,6 +67,7 @@ local HUB = (function()
     end
 
     return {
+        genv = env,
         alive = function()
             return (not shutDown) and env.__Claude5ChessClubGen == gen
         end,
@@ -84,6 +85,9 @@ local HUB = (function()
     }
 end)()
 
+local GENV = HUB.genv
+local alive = HUB.alive
+
 local PlayerGui = (
     type(rawget(_G, "TWITCHYS_ENV")) == "table"
     and typeof(rawget(_G, "TWITCHYS_ENV").GuiParent) == "Instance"
@@ -91,10 +95,10 @@ local PlayerGui = (
 ) or LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 
 if not PlayerGui then
-    error("[Claude 5.1 Gemini] Startup failed: PlayerGui could not be resolved.")
+    error("[Claude 6 Gemini] Startup failed: PlayerGui could not be resolved.")
 end
 
-local GUI_NAME = "Claude51GeminiHub"
+local GUI_NAME = "Claude6GeminiHub"
 local AUTO_SCAN_INTERVAL = 0.08
 local MATE_SCORE = 1000000
 local TOP_MOVE_COUNT = 3
@@ -103,9 +107,9 @@ BoardTracker.CHESS_CLUB_PLACE_ID = 139394516128799
 BoardTracker.chessClubKingCaptureCompatibility = false -- capturing a king is never a legal chess move
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 2.00, softLimit = 0.75, maxDepth = 28, minDepth = 6, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
-    Blitz = { timeLimit = 6.00, softLimit = 2.40, maxDepth = 36, minDepth = 7, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
-    Deep = { timeLimit = 18.00, softLimit = 8.00, maxDepth = 48, minDepth = 8, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
+    Instant = { timeLimit = 1.40, softLimit = 0.48, maxDepth = 30, minDepth = 6, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
+    Blitz = { timeLimit = 4.80, softLimit = 1.65, maxDepth = 38, minDepth = 7, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
+    Deep = { timeLimit = 15.00, softLimit = 5.60, maxDepth = 50, minDepth = 8, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
 }
 
 local ENGINE_MODE_ORDER = { "Instant", "Blitz", "Deep" }
@@ -155,6 +159,11 @@ local THEME = {
 
 for _, oldName in ipairs({
     GUI_NAME,
+    "Claude6Gemini_Ranked2DArrows",
+    "Claude6Gemini_DockedEvalBar",
+    "Claude6Gemini_ReviewOverlay",
+    "Claude6Gemini_LiveReviewOverlay",
+    "Claude51GeminiHub",
     "Claude51Gemini_Ranked2DArrows",
     "TwitchysChessClubHub",
     "TwitchysChessClubHubRevamp",
@@ -399,17 +408,68 @@ piece:GetAttribute("PieceColor") )
 
 end
 
-BoardTracker.lastSnapshot = nil BoardTracker.lastPieceHash = nil
-BoardTracker.currentPieceHash = nil BoardTracker.currentIdentity = nil
-BoardTracker.lastMove = nil BoardTracker.enPassantSquare = nil
-BoardTracker.halfmoveClock = 0 BoardTracker.fullmoveNumber = 1
-BoardTracker.castling = { K = false, Q = false, k = false, q = false, }
-BoardTracker.historyInitialized = false BoardTracker.lastWhiteClock =
-nil BoardTracker.lastBlackClock = nil BoardTracker.turnCandidate = nil
-BoardTracker.turnCandidateCount = 0 BoardTracker.confirmedTurn = nil
-BoardTracker.turnConfidence = 0 BoardTracker.requiredStableScans = 2
+BoardTracker.lastSnapshot = nil
+BoardTracker.lastPieceHash = nil
+BoardTracker.currentPieceHash = nil
+BoardTracker.currentIdentity = nil
+BoardTracker.lastMove = nil
+BoardTracker.enPassantSquare = nil
+BoardTracker.halfmoveClock = 0
+BoardTracker.fullmoveNumber = 1
+BoardTracker.castling = { K = true, Q = true, k = true, q = true }
+BoardTracker.historyInitialized = false
+BoardTracker.lastWhiteClock = nil
+BoardTracker.lastBlackClock = nil
+BoardTracker.turnCandidate = nil
+BoardTracker.turnCandidateCount = 0
+BoardTracker.confirmedTurn = nil
+BoardTracker.turnConfidence = 0
+BoardTracker.requiredStableScans = 2
 BoardTracker.live2DSourceLocked = false
 BoardTracker.lastAcceptedDiagnostics = nil
+BoardTracker.history = nil
+BoardTracker.nextGameCounter = 0
+BoardTracker.onArchiveGame = nil
+BoardTracker.onHistoryUpdated = nil
+
+function BoardTracker.getRequiredStableScans()
+    return BoardTracker.live2DSourceLocked and 1 or (BoardTracker.requiredStableScans or 2)
+end
+
+function BoardTracker.boardToFen(board, colorToMove)
+    local rows = {}
+    local symbols = { pawn = "p", knight = "n", bishop = "b", rook = "r", queen = "q", king = "k" }
+    for rank = 8, 1, -1 do
+        local row = {}
+        local emptyCount = 0
+        for file = 1, 8 do
+            local piece = board[rank][file]
+            if not piece then
+                emptyCount += 1
+            else
+                if emptyCount > 0 then
+                    table.insert(row, tostring(emptyCount))
+                    emptyCount = 0
+                end
+                local sym = symbols[piece.kind]
+                if piece.color == "white" then
+                    sym = string.upper(sym)
+                end
+                table.insert(row, sym)
+            end
+        end
+        if emptyCount > 0 then
+            table.insert(row, tostring(emptyCount))
+        end
+        table.insert(rows, table.concat(row))
+    end
+    return table.concat(rows, "/")
+        .. " " .. (colorToMove == "black" and "b" or "w")
+        .. " " .. BoardTracker.castlingString()
+        .. " " .. (BoardTracker.enPassantSquare or "-")
+        .. " " .. tostring(BoardTracker.halfmoveClock or 0)
+        .. " " .. tostring(BoardTracker.fullmoveNumber or 1)
+end
 
 function BoardTracker.isGuiTreeVisible(object) if not object or not
 object:IsA("GuiObject") then return false end
@@ -504,24 +564,85 @@ function BoardTracker.isStartingPosition(board) return
 BoardTracker.pieceHash(board) ==
 "RNBQKBNRPPPPPPPP................................pppppppprnbqkbnr" end
 
-function BoardTracker.resetHistory(board, identity)
-BoardTracker.lastSnapshot = BoardTracker.snapshot(board)
-BoardTracker.lastPieceHash = BoardTracker.pieceHash(board)
-BoardTracker.currentPieceHash = BoardTracker.lastPieceHash
-BoardTracker.currentIdentity = identity BoardTracker.lastMove = nil
-BoardTracker.enPassantSquare = nil BoardTracker.halfmoveClock = 0
-BoardTracker.fullmoveNumber = 1 BoardTracker.confirmedTurn = nil
-BoardTracker.turnConfidence = 0 BoardTracker.turnCandidate = nil
-BoardTracker.turnCandidateCount = 0 BoardTracker.lastWhiteClock = nil
-BoardTracker.lastBlackClock = nil
+function BoardTracker.snapshotToBoard(snap)
+    local board = createEmptyBoard()
+    if type(snap) ~= "table" then
+        return board
+    end
+    for rank = 1, 8 do
+        for file = 1, 8 do
+            local code = snap[squareName(file, rank)]
+            if code then
+                local c, k = BoardTracker.decodePieceCode(code)
+                if c and k then
+                    board[rank][file] = { color = c, kind = k }
+                end
+            end
+        end
+    end
+    return board
+end
 
-    local atStart = BoardTracker.isStartingPosition(board)
-    BoardTracker.castling.K = atStart
-    BoardTracker.castling.Q = atStart
-    BoardTracker.castling.k = atStart
-    BoardTracker.castling.q = atStart
+function BoardTracker.archiveCurrentHistory()
+    local h = BoardTracker.history
+    if h and type(h.ucis) == "table" and #h.ucis > 0 and type(BoardTracker.onArchiveGame) == "function" then
+        pcall(BoardTracker.onArchiveGame, {
+            id = h.gameId,
+            kind = "chessclub",
+            startFen = h.startFen,
+            ucis = h.ucis,
+            sans = h.sans,
+            myColor = h.myColor or 1,
+            over = true,
+        })
+    end
+end
+
+function BoardTracker.resetHistory(board, identity)
+    BoardTracker.archiveCurrentHistory()
+
+    local snap = BoardTracker.snapshot(board)
+    local currentHash = BoardTracker.pieceHash(board)
+    BoardTracker.lastSnapshot = snap
+    BoardTracker.lastPieceHash = currentHash
+    BoardTracker.currentPieceHash = currentHash
+    BoardTracker.currentIdentity = identity
+    BoardTracker.lastMove = nil
+    BoardTracker.enPassantSquare = nil
+    BoardTracker.halfmoveClock = 0
+    BoardTracker.fullmoveNumber = 1
+    BoardTracker.confirmedTurn = nil
+    BoardTracker.turnConfidence = 0
+    BoardTracker.turnCandidate = nil
+    BoardTracker.turnCandidateCount = 0
+    BoardTracker.lastWhiteClock = nil
+    BoardTracker.lastBlackClock = nil
+
+    BoardTracker.castling.K = true
+    BoardTracker.castling.Q = true
+    BoardTracker.castling.k = true
+    BoardTracker.castling.q = true
+    BoardTracker.reconcileCastlingRights(snap)
     BoardTracker.historyInitialized = true
 
+    BoardTracker.nextGameCounter += 1
+    local startFen = BoardTracker.boardToFen(board, "white")
+    BoardTracker.history = {
+        gameId = "cc_" .. tostring(BoardTracker.nextGameCounter) .. "_" .. tostring(math.floor(os.clock() * 1000)),
+        startFen = startFen,
+        ucis = {},
+        sans = {},
+        fens = { startFen },
+        hashes = { currentHash },
+        castlingHistory = { BoardTracker.castlingString() },
+        epHistory = { "-" },
+        halfmoveHistory = { 0 },
+        fullmoveHistory = { 1 },
+        myColor = 1,
+    }
+    if type(BoardTracker.onHistoryUpdated) == "function" then
+        pcall(BoardTracker.onHistoryUpdated, BoardTracker.history)
+    end
 end
 
 function BoardTracker.castlingString() local result = "" for _, key in
@@ -742,15 +863,33 @@ BoardTracker.castling.Q = false end
 
 end
 
-function BoardTracker.observeBoard(board, turnHint, identity) if not
-board then return nil end
+function BoardTracker.getSessionData(selectedSide)
+    local h = BoardTracker.history
+    if not h or #h.ucis == 0 then
+        return nil
+    end
+    h.myColor = (selectedSide == "black") and -1 or 1
+    return {
+        id = h.gameId,
+        kind = "chessclub",
+        startFen = h.startFen,
+        ucis = h.ucis,
+        sans = h.sans,
+        myColor = h.myColor,
+        over = false,
+    }
+end
+
+function BoardTracker.observeBoard(board, turnHint, identity)
+    if not board then
+        return nil
+    end
 
     local currentHash = BoardTracker.pieceHash(board)
     local currentSnapshot = BoardTracker.snapshot(board)
 
     if not BoardTracker.historyInitialized
-        or (identity and BoardTracker.currentIdentity
-            and identity ~= BoardTracker.currentIdentity) then
+        or (identity and BoardTracker.currentIdentity and identity ~= BoardTracker.currentIdentity) then
         BoardTracker.resetHistory(board, identity)
         if turnHint then
             BoardTracker.confirmedTurn = turnHint
@@ -778,13 +917,58 @@ board then return nil end
         return nil
     end
 
-    local move = BoardTracker.inferMove(BoardTracker.lastSnapshot, currentSnapshot)
+    -- Handle 1-ply takeback cleanly instead of losing history/castling
+    local hist = BoardTracker.history
+    if hist and #hist.hashes >= 2 and currentHash == hist.hashes[#hist.hashes - 1] then
+        table.remove(hist.ucis)
+        table.remove(hist.sans)
+        table.remove(hist.fens)
+        table.remove(hist.hashes)
+        table.remove(hist.castlingHistory)
+        table.remove(hist.epHistory)
+        table.remove(hist.halfmoveHistory)
+        table.remove(hist.fullmoveHistory)
+
+        local cStr = hist.castlingHistory[#hist.castlingHistory] or "KQkq"
+        BoardTracker.castling.K = string.find(cStr, "K", 1, true) ~= nil
+        BoardTracker.castling.Q = string.find(cStr, "Q", 1, true) ~= nil
+        BoardTracker.castling.k = string.find(cStr, "k", 1, true) ~= nil
+        BoardTracker.castling.q = string.find(cStr, "q", 1, true) ~= nil
+        BoardTracker.reconcileCastlingRights(currentSnapshot)
+        local epStr = hist.epHistory[#hist.epHistory]
+        BoardTracker.enPassantSquare = (epStr and epStr ~= "-") and epStr or nil
+        BoardTracker.halfmoveClock = hist.halfmoveHistory[#hist.halfmoveHistory] or 0
+        BoardTracker.fullmoveNumber = hist.fullmoveHistory[#hist.fullmoveHistory] or 1
+        BoardTracker.lastMove = nil
+        local turnColor = (#hist.ucis % 2 == 0) and "white" or "black"
+        BoardTracker.confirmedTurn = turnHint or turnColor
+        BoardTracker.turnConfidence = 2
+        BoardTracker.turnCandidate = BoardTracker.confirmedTurn
+        BoardTracker.turnCandidateCount = 2
+        BoardTracker.lastSnapshot = currentSnapshot
+        BoardTracker.lastPieceHash = currentHash
+        if type(BoardTracker.onHistoryUpdated) == "function" then
+            pcall(BoardTracker.onHistoryUpdated, hist)
+        end
+        return nil
+    end
+
+    local prevSnap = BoardTracker.lastSnapshot
+    local prevCast = {
+        K = BoardTracker.castling.K,
+        Q = BoardTracker.castling.Q,
+        k = BoardTracker.castling.k,
+        q = BoardTracker.castling.q,
+    }
+    local prevEp = BoardTracker.enPassantSquare
+    local prevHash = BoardTracker.lastPieceHash
+
+    local move = BoardTracker.inferMove(prevSnap, currentSnapshot)
     if move then
-        BoardTracker.updateCastlingRights(move, BoardTracker.lastSnapshot)
+        BoardTracker.updateCastlingRights(move, prevSnap)
         BoardTracker.enPassantSquare = nil
 
-        if move.kind == "pawn"
-            and math.abs(move.toRank - move.fromRank) == 2 then
+        if move.kind == "pawn" and math.abs(move.toRank - move.fromRank) == 2 then
             BoardTracker.enPassantSquare = squareName(
                 move.fromFile,
                 math.floor((move.fromRank + move.toRank) / 2)
@@ -806,29 +990,101 @@ board then return nil end
         BoardTracker.turnConfidence = 2
         BoardTracker.turnCandidate = BoardTracker.confirmedTurn
         BoardTracker.turnCandidateCount = 2
+
+        if hist then
+            local uci = move.fromSquare .. move.toSquare .. (move.promotion and string.sub(move.promotion, 1, 1) or "")
+            local sanStr = uci
+            if type(BoardTracker._sanHelper) == "function" then
+                local prevBoard = BoardTracker.snapshotToBoard(prevSnap)
+                local curCast = {
+                    K = BoardTracker.castling.K,
+                    Q = BoardTracker.castling.Q,
+                    k = BoardTracker.castling.k,
+                    q = BoardTracker.castling.q,
+                }
+                local curEp = BoardTracker.enPassantSquare
+                local curHash = BoardTracker.currentPieceHash
+                BoardTracker.castling = prevCast
+                BoardTracker.enPassantSquare = prevEp
+                BoardTracker.currentPieceHash = prevHash
+                local moveObj = {
+                    fromFile = move.fromFile,
+                    fromRank = move.fromRank,
+                    toFile = move.toFile,
+                    toRank = move.toRank,
+                    piece = { color = move.color, kind = move.kind },
+                    capture = move.capture and { color = opposite(move.color), kind = "pawn" } or nil,
+                    promotion = move.promotion,
+                    castle = move.castle,
+                    rookFromFile = move.castle == "king" and 8 or (move.castle == "queen" and 1 or nil),
+                    rookToFile = move.castle == "king" and 6 or (move.castle == "queen" and 4 or nil),
+                }
+                if prevBoard[move.toRank] and prevBoard[move.toRank][move.toFile] then
+                    moveObj.capture = prevBoard[move.toRank][move.toFile]
+                elseif move.enPassant then
+                    moveObj.enPassant = true
+                    moveObj.captureFile = move.toFile
+                    moveObj.captureRank = move.fromRank
+                end
+                local okSan, computedSan = pcall(BoardTracker._sanHelper, prevBoard, moveObj)
+                BoardTracker.castling = curCast
+                BoardTracker.enPassantSquare = curEp
+                BoardTracker.currentPieceHash = curHash
+                if okSan and type(computedSan) == "string" and computedSan ~= "" then
+                    sanStr = computedSan
+                end
+            end
+            table.insert(hist.ucis, uci)
+            table.insert(hist.sans, sanStr)
+            table.insert(hist.fens, BoardTracker.boardToFen(board, opposite(move.color)))
+            table.insert(hist.hashes, currentHash)
+            table.insert(hist.castlingHistory, BoardTracker.castlingString())
+            table.insert(hist.epHistory, BoardTracker.enPassantSquare or "-")
+            table.insert(hist.halfmoveHistory, BoardTracker.halfmoveClock)
+            table.insert(hist.fullmoveHistory, BoardTracker.fullmoveNumber)
+            if type(BoardTracker.onHistoryUpdated) == "function" then
+                pcall(BoardTracker.onHistoryUpdated, hist)
+            end
+        end
     else
-        -- The live board changed by more than one recognizable ply. Keep the
-        -- current piece placement, but do not fabricate move history from it.
-        -- Unknown history must be conservative: en passant and castling are
-        -- disabled until a fresh game is detected, preventing illegal engine
-        -- suggestions after lag or very fast consecutive moves.
+        -- Multi-ply jump or joined mid-game: archive old game if any, keep castling reconciled by piece squares
+        BoardTracker.archiveCurrentHistory()
         BoardTracker.lastMove = nil
         BoardTracker.enPassantSquare = nil
         BoardTracker.halfmoveClock = 0
-        BoardTracker.castling.K = false
-        BoardTracker.castling.Q = false
-        BoardTracker.castling.k = false
-        BoardTracker.castling.q = false
+        BoardTracker.castling.K = true
+        BoardTracker.castling.Q = true
+        BoardTracker.castling.k = true
+        BoardTracker.castling.q = true
+        BoardTracker.reconcileCastlingRights(currentSnapshot)
         BoardTracker.confirmedTurn = turnHint
         BoardTracker.turnConfidence = turnHint and 1 or 0
         BoardTracker.turnCandidate = turnHint
         BoardTracker.turnCandidateCount = turnHint and 1 or 0
+
+        BoardTracker.nextGameCounter += 1
+        local startFen = BoardTracker.boardToFen(board, turnHint or "white")
+        BoardTracker.history = {
+            gameId = "cc_" .. tostring(BoardTracker.nextGameCounter) .. "_" .. tostring(math.floor(os.clock() * 1000)),
+            startFen = startFen,
+            ucis = {},
+            sans = {},
+            fens = { startFen },
+            hashes = { currentHash },
+            castlingHistory = { BoardTracker.castlingString() },
+            epHistory = { "-" },
+            halfmoveHistory = { 0 },
+            fullmoveHistory = { BoardTracker.fullmoveNumber or 1 },
+            myColor = 1,
+        }
+        if type(BoardTracker.onHistoryUpdated) == "function" then
+            pcall(BoardTracker.onHistoryUpdated, BoardTracker.history)
+        end
     end
 
     BoardTracker.lastSnapshot = currentSnapshot
     BoardTracker.lastPieceHash = currentHash
     return move
-
 end
 
 function BoardTracker.parseClockText(text) if type(text) ~= "string"
@@ -1378,10 +1634,13 @@ guiDiagnostics end
 
 end
 
-function BoardTracker.readStableBoard(tableData, attempts) attempts =
-math.max( BoardTracker.requiredStableScans, tonumber(attempts) or 6 )
-local candidateHash = nil local consecutiveScans = 0 local lastBoard =
-nil local lastDiagnostics = nil
+function BoardTracker.readStableBoard(tableData, attempts)
+    local req = BoardTracker.getRequiredStableScans()
+    attempts = math.max(req, tonumber(attempts) or 6)
+    local candidateHash = nil
+    local consecutiveScans = 0
+    local lastBoard = nil
+    local lastDiagnostics = nil
 
     for attempt = 1, attempts do
         local board, diagnostics = readBoard(tableData)
@@ -1397,7 +1656,7 @@ nil local lastDiagnostics = nil
                 consecutiveScans = 1
             end
 
-            if consecutiveScans >= BoardTracker.requiredStableScans then
+            if consecutiveScans >= req then
                 diagnostics.stable = true
                 diagnostics.stableScans = consecutiveScans
                 BoardTracker.lastAcceptedDiagnostics = diagnostics
@@ -1417,24 +1676,21 @@ nil local lastDiagnostics = nil
         lastDiagnostics.stable = false
         lastDiagnostics.stableScans = consecutiveScans
         lastDiagnostics.validationError = lastDiagnostics.validationError
-            or "The live 2D position did not remain identical for three scans."
+            or "The live 2D position did not stabilize across scans."
     end
     return lastBoard, lastDiagnostics
-
 end
 
--- One fresh read that must show the position we just analysed. The analysed position was already
--- confirmed stable, so re-confirming it needs no extra stability waits (the old 5-scan gate cost
--- 0.15 s+ on every single analysis).
 function BoardTracker.confirmBoard(tableData, expectedBoard)
     local expectedHash = BoardTracker.pieceHash(expectedBoard)
+    local req = BoardTracker.getRequiredStableScans()
     local lastBoard, lastDiagnostics = nil, nil
     for attempt = 1, 3 do
         local board, diagnostics = readBoard(tableData)
         lastBoard, lastDiagnostics = board, diagnostics
         if board and diagnostics and diagnostics.valid then
             diagnostics.stable = true
-            diagnostics.stableScans = BoardTracker.requiredStableScans
+            diagnostics.stableScans = req
             if BoardTracker.pieceHash(board) == expectedHash then
                 BoardTracker.lastAcceptedDiagnostics = diagnostics
             end
@@ -2077,6 +2333,9 @@ squareName(move.toFile, move.toRank) local notation
     return notation
 
 end
+
+BoardTracker._sanHelper = moveToNotation
+BoardTracker._uciHelper = moveToCoordinates
 
 -- Claude 6 Gemini Edition Engine (v6.0)
 -- ============================================================================
@@ -7222,6 +7481,7 @@ label = "CASUAL", minimumLoss = 0, maximumLoss = 180, estimated =
 "1000-ish", }, Beginner = { label = "BEGINNER", minimumLoss = 0,
 maximumLoss = 320, estimated = "600-ish", }, }
 EngineCore.multiArrowEnabled = false EngineCore.rankedArrows = {}
+EngineCore.allowGambitsAnyStyle = true
 
 
 EngineCore.MG_VALUE = { pawn = 100, knight = 325, bishop = 335, rook =
@@ -7332,6 +7592,7 @@ return false, "missing move", false end
     local baseBalance = EngineCore.materialBalanceForSide(board, selectedSide)
     local worstDrop = 0
     local queenCaptured = false
+    local sliceStart = os.clock()
 
     for index = 1, replyLimit do
         local reply = replies[index]
@@ -7361,8 +7622,9 @@ return false, "missing move", false end
             queenCaptured = true
         end
 
-        if index % 4 == 0 then
+        if index % 4 == 0 and (os.clock() - sliceStart) > 0.012 then
             task.wait()
+            sliceStart = os.clock()
         end
     end
 
@@ -7465,7 +7727,7 @@ candidates )
 
 end
 
-  -- Claude 5.1 Gemini Edition's own search already ranks the final candidates, so the old second-engine
+-- Claude 6 Gemini Edition's own search already ranks the final candidates, so the old second-engine
 -- cross-check is no longer needed. Returning nil skips the extra re-filter at the call site.
 function EngineCore.verifyCandidatePool( board, selectedSide, candidates,
 modeName, cancelCheck )
@@ -7914,20 +8176,24 @@ end
 
 local OpeningBook = {
     enabled = true,
-    repertoireName = "Claude 5.1 Grandmaster Repertoire",
+    repertoireName = "Claude 6 Grandmaster Repertoire",
     lines = {
-        { name = "Caro-Kann: Alien Gambit (Nxf7 sacrifice)", styles = "Alien,Tal,Morphy,Aggressive", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5f7", "e8f7", "g1f3", "e7e6", "f1d3" } },
-        { name = "Caro-Kann: Martian Gambit (Ne6 trap)", styles = "Alien,Tal,Aggressive", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5e6", "c8e6", "g1f3" } },
-        { name = "Italian: Evans Gambit Accepted", styles = "Morphy,Tal,Aggressive,Alien", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "b2b4", "c5b4", "c2c3", "b4a5", "d2d4", "e5d4", "e1g1" } },
-        { name = "Italian: Two Knights, Fried Liver Attack", styles = "Tal,Morphy,Aggressive,Alien", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "f3g5", "d7d5", "e4d5", "f6d5", "g5f7", "e8f7", "d1f3" } },
-        { name = "Italian: Traxler Counterattack", styles = "Alien,Tal,Aggressive", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "f3g5", "f8c5", "g5f7", "c5f2", "e1f2", "f6e4", "f2g1", "d8h4" } },
-        { name = "Sicilian: Smith-Morra Gambit", styles = "Tal,Morphy,Aggressive,Alien", gambit = true, moves = { "e2e4", "c7c5", "d2d4", "c5d4", "c2c3", "d4c3", "b1c3", "b8c6", "g1f3", "d7d6", "f1c4", "e7e6", "e1g1" } },
-        { name = "Petrov: Stafford Gambit", styles = "Alien,Tal,Aggressive", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "g8f6", "f3e5", "b8c6", "e5c6", "d7c6", "d2d3", "f8c5", "f1e2", "h7h5" } },
-        { name = "King's Gambit: Kieseritzky Attack", styles = "Morphy,Tal,Aggressive", gambit = true, moves = { "e2e4", "e7e5", "f2f4", "e5f4", "g1f3", "g7g5", "h2h4", "g5g4", "f3e5", "g8f6", "d2d4" } },
-        { name = "Vienna Gambit: Sharp Mainline", styles = "Tal,Aggressive,Morphy,Kasparov", gambit = true, moves = { "e2e4", "e7e5", "b1c3", "g8f6", "f2f4", "d7d5", "f4e5", "f6e4", "g1f3", "f8c5" } },
-        { name = "Ruy Lopez: Marshall Attack", styles = "Tal,Kasparov,Aggressive", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6", "e1g1", "f8e7", "f1e1", "b7b5", "a4b3", "e8g8", "c2c3", "d7d5" } },
-        { name = "Benko Gambit: Accepted", styles = "Tal,Kasparov,Aggressive", gambit = true, moves = { "d2d4", "g8f6", "c2c4", "c7c5", "d4d5", "b7b5", "c4b5", "a7a6", "b5a6", "c8a6", "b1c3", "d7d6" } },
-        { name = "Budapest Gambit: Adler Variation", styles = "Tal,Aggressive,Alien", gambit = true, moves = { "d2d4", "g8f6", "c2c4", "e7e5", "d4e5", "f6g4", "c1f4", "b8c6", "g1f3", "f8b4" } },
+        { name = "Caro-Kann: Alien Gambit (Nxf7 sacrifice)", styles = "Alien,Tal,Morphy,Aggressive,Normal", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5f7", "e8f7", "g1f3", "e7e6", "f1d3" } },
+        { name = "Caro-Kann: Martian Gambit (Ne6 trap)", styles = "Alien,Tal,Aggressive,Normal", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5e6", "c8e6", "g1f3" } },
+        { name = "Italian: Evans Gambit Accepted", styles = "Morphy,Tal,Aggressive,Alien,Normal", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "b2b4", "c5b4", "c2c3", "b4a5", "d2d4", "e5d4", "e1g1" } },
+        { name = "Italian: Two Knights, Fried Liver Attack", styles = "Tal,Morphy,Aggressive,Alien,Normal", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "f3g5", "d7d5", "e4d5", "f6d5", "g5f7", "e8f7", "d1f3" } },
+        { name = "Italian: Traxler Counterattack", styles = "Alien,Tal,Aggressive,Normal", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "f3g5", "f8c5", "g5f7", "c5f2", "e1f2", "f6e4", "f2g1", "d8h4" } },
+        { name = "Sicilian: Smith-Morra Gambit", styles = "Tal,Morphy,Aggressive,Alien,Normal", gambit = true, moves = { "e2e4", "c7c5", "d2d4", "c5d4", "c2c3", "d4c3", "b1c3", "b8c6", "g1f3", "d7d6", "f1c4", "e7e6", "e1g1" } },
+        { name = "Petrov: Stafford Gambit", styles = "Alien,Tal,Aggressive,Normal", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "g8f6", "f3e5", "b8c6", "e5c6", "d7c6", "d2d3", "f8c5", "f1e2", "h7h5" } },
+        { name = "King's Gambit: Kieseritzky Attack", styles = "Morphy,Tal,Aggressive,Normal", gambit = true, moves = { "e2e4", "e7e5", "f2f4", "e5f4", "g1f3", "g7g5", "h2h4", "g5g4", "f3e5", "g8f6", "d2d4" } },
+        { name = "Vienna Gambit: Sharp Mainline", styles = "Tal,Aggressive,Morphy,Kasparov,Normal", gambit = true, moves = { "e2e4", "e7e5", "b1c3", "g8f6", "f2f4", "d7d5", "f4e5", "f6e4", "g1f3", "f8c5" } },
+        { name = "Center Game: Danish Gambit Accepted", styles = "Morphy,Tal,Aggressive,Alien,Normal", gambit = true, moves = { "e2e4", "e7e5", "d2d4", "e5d4", "c2c3", "d4c3", "f1c4", "c3b2", "c1b2" } },
+        { name = "Four Knights: Halloween Gambit", styles = "Alien,Tal,Aggressive,Normal", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "b1c3", "g8f6", "f3e5", "c6e5", "d2d4" } },
+        { name = "Queen's Pawn: Blackmar-Diemer Gambit", styles = "Tal,Morphy,Aggressive,Alien,Normal", gambit = true, moves = { "d2d4", "d7d5", "e2e4", "d5e4", "b1c3", "g8f6", "f2f3", "e4f3", "g1f3" } },
+        { name = "Queen's Pawn: Englund Gambit", styles = "Alien,Tal,Aggressive,Normal", gambit = true, moves = { "d2d4", "e7e5", "d4e5", "b8c6", "g1f3", "d8e7", "c1f4", "e7b4" } },
+        { name = "Ruy Lopez: Marshall Attack", styles = "Tal,Kasparov,Aggressive,Normal", gambit = true, moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6", "e1g1", "f8e7", "f1e1", "b7b5", "a4b3", "e8g8", "c2c3", "d7d5" } },
+        { name = "Benko Gambit: Accepted", styles = "Tal,Kasparov,Aggressive,Normal", gambit = true, moves = { "d2d4", "g8f6", "c2c4", "c7c5", "d4d5", "b7b5", "c4b5", "a7a6", "b5a6", "c8a6", "b1c3", "d7d6" } },
+        { name = "Budapest Gambit: Adler Variation", styles = "Tal,Aggressive,Alien,Normal", gambit = true, moves = { "d2d4", "g8f6", "c2c4", "e7e5", "d4e5", "f6g4", "c1f4", "b8c6", "g1f3", "f8b4" } },
         { name = "Ruy Lopez: Morphy Defense, Closed", styles = "Normal,Fischer,Karpov,Carlsen,Capablanca", moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6", "e1g1", "f8e7", "f1e1", "b7b5", "a4b3", "d7d6", "c2c3", "e8g8", "h2h3" } },
         { name = "Ruy Lopez: Berlin Defense", styles = "Defensive,Petrosian,Carlsen,Karpov", moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "g8f6", "e1g1", "f6e4", "d2d4", "e4d6", "b5c6", "d7c6", "d4e5", "d6f5", "d1d8", "e8d8" } },
         { name = "Ruy Lopez: Anti-Berlin 4.d3", styles = "Normal,Carlsen,Karpov", moves = { "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "g8f6", "d2d3", "f8c5", "c2c3", "e8g8", "e1g1", "d7d6" } },
@@ -7960,7 +8226,6 @@ local OpeningBook = {
         { name = "Reti Opening: Solid Setup", styles = "Normal,Passive,Petrosian,Carlsen", moves = { "g1f3", "d7d5", "c2c4", "e7e6", "g2g3", "g8f6", "f1g2", "f8e7", "e1g1", "e8g8" } },
     },
 }
-
 
 function OpeningBook.createStartingBoard()
     local board = createEmptyBoard()
@@ -8057,7 +8322,9 @@ function OpeningBook.findCandidates(board, selectedSide)
     local styleName = EngineCore.enginePreference or "Normal"
     local aggressiveStyles = { Alien = true, Tal = true, Morphy = true, Aggressive = true, Kasparov = true }
     local solidStyles = { Defensive = true, Passive = true, Petrosian = true, Karpov = true }
+    local anyGambit = EngineCore.allowGambitsAnyStyle ~= false
     local bestByUci = {}
+    local bestGambitInfo, bestGambitPriority = nil, -math.huge
     for lineOrder, line in ipairs(OpeningBook.lines) do
         local workingBoard = OpeningBook.createStartingBoard()
         local colorToMove = "white"
@@ -8072,6 +8339,8 @@ function OpeningBook.findCandidates(board, selectedSide)
                     if line.gambit then
                         if aggressiveStyles[styleName] then
                             priority += 450
+                        elseif anyGambit then
+                            priority += (styleName == "Normal" and 220 or 120)
                         elseif solidStyles[styleName] then
                             priority -= 300
                         else
@@ -8085,6 +8354,10 @@ function OpeningBook.findCandidates(board, selectedSide)
                         )
                         if candidate then
                             bestByUci[nextUci] = { candidate = candidate, priority = priority }
+                            if line.gambit and priority > bestGambitPriority then
+                                bestGambitPriority = priority
+                                bestGambitInfo = { uci = nextUci, name = line.name }
+                            end
                         end
                     end
                 end
@@ -8124,7 +8397,10 @@ function OpeningBook.findCandidates(board, selectedSide)
         timedOut = false,
         provider = "Opening Book",
         book = true,
+        opening = candidates[1].opening,
         openingName = candidates[1].opening,
+        gambit = bestGambitInfo,
+        gambitPlayed = candidates[1].gambit == true,
         repertoire = OpeningBook.repertoireName,
         tacticalVerified = true,
     }
@@ -8232,7 +8508,7 @@ nil, nil end
         planned = true,
         opening = entry.opening,
         gambit = entry.gambit,
-        provider = "Claude 5.1 Gemini (cached)",
+        provider = "Claude 6 Gemini (cached)",
     }
 
 end
@@ -8328,13 +8604,12 @@ table.insert(serializedCandidates, serialized) end end
 end
 
 -- ============================================================================
--- Claude 5.1 Gemini Edition integration: engine glue, pondering, stable premove,
+-- Claude 6 Gemini Edition integration: engine glue, pondering, stable premove,
 -- gambit awareness, clock-aware time, input-mismatch recovery, and game recorder.
--- Everything below is local: no HTTP, no Stockfish, no Lichess.
 -- ============================================================================
-EngineCore.CLAUDE_YIELD_INTERVAL = 0.022
-EngineCore.CLAUDE_YIELD_MIN = 0.016
-EngineCore.CLAUDE_YIELD_MAX = 0.044
+EngineCore.CLAUDE_YIELD_INTERVAL = 0.032
+EngineCore.CLAUDE_YIELD_MIN = 0.008
+EngineCore.CLAUDE_YIELD_MAX = 0.022
 EngineCore.PONDER_YIELD_MIN = 0.008
 EngineCore.PONDER_YIELD_MAX = 0.020
 
@@ -8407,7 +8682,7 @@ function EngineCore.claudeLinesToCandidates(board, selectedSide, lines)
                 score = EngineCore.claudeScoreToHub(line.score, selectedSide),
                 depth = line.depth,
                 line = line.pv,
-                provider = "Claude 5.1 Gemini Edition",
+                provider = "Claude 6 Gemini Edition",
             })
         end
     end
@@ -8442,6 +8717,8 @@ function EngineCore.claudeSearch(board, selectedSide, options)
         qchecks = options.qchecks,
         singular = options.singular,
         useBook = options.useBook,
+        alienGambits = options.alienGambits ~= false,
+        allowGambitsAnyStyle = options.allowGambitsAnyStyle ~= nil and options.allowGambitsAnyStyle or (EngineCore.allowGambitsAnyStyle ~= false),
         multiPV = options.multiPV or TOP_MOVE_COUNT,
         style = options.style or EngineCore.enginePreference,
         yield = task.wait,
@@ -8545,7 +8822,7 @@ function EngineCore.getPlannedAnalysis(board, selectedSide, modeName)
                 pondered = true,
                 opening = entry.opening,
                 gambit = entry.gambit,
-                provider = "Claude 5.1 Gemini (pondered)",
+                provider = "Claude 6 Gemini (pondered)",
             }
         end
     end
@@ -8569,7 +8846,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
             elapsed = os.clock() - startedAt,
             timedOut = false,
             cancelled = true,
-            provider = "Claude 5.1 Gemini Edition",
+            provider = "Claude 6 Gemini Edition",
         }
     end
 
@@ -8603,7 +8880,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
     end
 
     local style = EngineCore.enginePreference
-    local phaseText = "Claude 5.1 Gemini (" .. style .. ") searching"
+    local phaseText = "Claude 6.0 (" .. style .. ") searching"
     local lineCount = EngineCore.bestMoveOnly and 1 or TOP_MOVE_COUNT
 
     local hardLimit, softLimit = mode.timeLimit, mode.softLimit
@@ -8655,7 +8932,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
                 depth = snapshot.depth,
                 nodes = snapshot.nodes,
                 elapsed = snapshot.elapsed,
-                provider = "Claude 5.1 Gemini",
+                provider = "Claude 6.0",
                 phase = phaseText,
                 thinking = true,
             })
@@ -8671,9 +8948,9 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines)
     end
 
-    local provider = "Claude 5.1 Gemini Edition"
+    local provider = "Claude 6 Gemini Edition"
     if result and result.error then
-        warn("[Claude 5.1 Gemini] search error: " .. tostring(result.error))
+        warn("[Claude 6 Gemini] search error: " .. tostring(result.error))
     end
 
     local neededLines = math.min(lineCount, #rootMoves)
@@ -8733,7 +9010,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         elapsed = os.clock() - startedAt,
         timedOut = result ~= nil and result.timedOut == true,
         provider = provider,
-        engine = "Claude 5.1 Gemini Edition",
+        engine = "Claude 6 Gemini Edition",
         style = style,
         nps = result and result.nps or 0,
         opening = result and result.opening or nil,
@@ -8741,7 +9018,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         gambitPlayed = result and result.gambitPlayed or nil,
     }
 
-    if not cancelled() and provider == "Claude 5.1 Gemini Edition" then
+    if not cancelled() and provider == "Claude 6 Gemini Edition" then
         EngineCore.rememberAnalysis(
             board,
             selectedSide,
@@ -9036,7 +9313,7 @@ function EngineCore.onOpponentTurn(tableData, board, positionKey, side, modeName
     task.spawn(function()
         local ok, err = pcall(EngineCore.ponderOpponentTurn, generation, tableData, board, side, modeName)
         if not ok then
-            warn("[Claude 5.1 Gemini] ponder error: " .. tostring(err))
+            warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
         end
     end)
 end
@@ -9093,7 +9370,7 @@ function EngineCore.afterFinalDisplay(board, tableData, candidates, searchInfo, 
     task.spawn(function()
         local ok, err = pcall(EngineCore.ponderPredicted, generation, board, best, side, modeName)
         if not ok then
-            warn("[Claude 5.1 Gemini] ponder error: " .. tostring(err))
+            warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
         end
     end)
 end
@@ -9145,7 +9422,7 @@ function EngineCore.copyGameLog()
     if #EngineCore.gameLog == 0 then
         return false, 0
     end
-    local text = "Claude 5.1 Gemini Edition (Chess Club) game log\n" .. table.concat(EngineCore.gameLog, "\n")
+    local text = "Claude 6 Gemini Edition (Chess Club) game log\n" .. table.concat(EngineCore.gameLog, "\n")
     local copied = MobileSupport.tryCopyText(text)
     return copied and true or false, #EngineCore.gameLog
 end
@@ -9406,16 +9683,26 @@ local function clear2DBoardEffects() for _, key in ipairs({ "source",
 "destination" }) do local overlay = EngineCore._fx.board2DEffects[key] if overlay then
 overlay:Destroy() EngineCore._fx.board2DEffects[key] = nil end end end
 
-local function find2DBoardSquare(name) local boardGui =
-PlayerGui:FindFirstChild("2DBoard") if not boardGui then return nil end
-
-    local square = boardGui:FindFirstChild(string.lower(name), true)
+local function find2DBoardSquare(name)
+    local boardGui = PlayerGui:FindFirstChild("2DBoard")
+    if not boardGui then
+        return nil
+    end
+    local lowerName = string.lower(name)
+    local upperName = string.upper(name)
+    local main = boardGui:FindFirstChild("Main")
+    local boardFolder = main and main:FindFirstChild("Board")
+    if boardFolder then
+        local direct = boardFolder:FindFirstChild(lowerName) or boardFolder:FindFirstChild(upperName)
+        if direct and direct:IsA("GuiObject") then
+            return direct
+        end
+    end
+    local square = boardGui:FindFirstChild(lowerName, true) or boardGui:FindFirstChild(upperName, true)
     if square and square:IsA("GuiObject") then
         return square
     end
-
     return nil
-
 end
 
 local function create2DBoardHighlight(square, name, color, transparency)
@@ -9564,10 +9851,10 @@ then
         end
     end
 
-    local overlay = PlayerGui:FindFirstChild("Claude51Gemini_Ranked2DArrows")
+    local overlay = PlayerGui:FindFirstChild("Claude6Gemini_Ranked2DArrows")
     if not overlay then
         overlay = Instance.new("ScreenGui")
-        overlay.Name = "Claude51Gemini_Ranked2DArrows"
+        overlay.Name = "Claude6Gemini_Ranked2DArrows"
         overlay.ResetOnSpawn = false
         overlay.IgnoreGuiInset = false
         overlay.DisplayOrder = 1490
@@ -9580,7 +9867,7 @@ then
 end
 
 function EngineCore.clearRanked2DOverlay()
-    local overlay = EngineCore.ranked2DOverlay or PlayerGui:FindFirstChild("Claude51Gemini_Ranked2DArrows")
+    local overlay = EngineCore.ranked2DOverlay or PlayerGui:FindFirstChild("Claude6Gemini_Ranked2DArrows")
     if overlay then
         overlay:ClearAllChildren()
     end
@@ -10003,14 +10290,2269 @@ local function showMoveEffects(tableData, move)
 
 end
 
+-- ============================================================================
+-- Claude 6 Gemini Edition (Chess Club): Pure-Luau FEN/SAN/2D Overlay Helpers,
+-- Docked Live 2D Eval Bar, FairPlay Layer, ReviewAnimator, & Stockfish ReviewSystem
+-- ============================================================================
+do
+    local FEN_CHAR_MAP = {
+        p = { color = "black", kind = "pawn" },
+        n = { color = "black", kind = "knight" },
+        b = { color = "black", kind = "bishop" },
+        r = { color = "black", kind = "rook" },
+        q = { color = "black", kind = "queen" },
+        k = { color = "black", kind = "king" },
+        P = { color = "white", kind = "pawn" },
+        N = { color = "white", kind = "knight" },
+        B = { color = "white", kind = "bishop" },
+        R = { color = "white", kind = "rook" },
+        Q = { color = "white", kind = "queen" },
+        K = { color = "white", kind = "king" },
+    }
+    local PIECE_SYMBOLS = { pawn = "p", knight = "n", bishop = "b", rook = "r", queen = "q", king = "k" }
+
+    function EngineCore.fenToBoardState(fen)
+        local board = createEmptyBoard()
+        if type(fen) ~= "string" or fen == "" then
+            return nil, nil
+        end
+        local fields = {}
+        for tok in string.gmatch(fen, "%S+") do
+            table.insert(fields, tok)
+        end
+        local placement = fields[1]
+        if not placement then
+            return nil, nil
+        end
+        local rank = 8
+        local pieceCount = 0
+        for rowStr in string.gmatch(placement, "[^/]+") do
+            if rank < 1 then break end
+            local file = 1
+            for i = 1, #rowStr do
+                local ch = string.sub(rowStr, i, i)
+                local skip = tonumber(ch)
+                if skip then
+                    file += skip
+                else
+                    local info = FEN_CHAR_MAP[ch]
+                    if info and file >= 1 and file <= 8 then
+                        board[rank][file] = { color = info.color, kind = info.kind }
+                        pieceCount += 1
+                    end
+                    file += 1
+                end
+            end
+            rank -= 1
+        end
+        local castStr = fields[3] or "-"
+        local meta = {
+            turn = (fields[2] == "b") and "black" or "white",
+            castling = {
+                K = string.find(castStr, "K", 1, true) ~= nil,
+                Q = string.find(castStr, "Q", 1, true) ~= nil,
+                k = string.find(castStr, "k", 1, true) ~= nil,
+                q = string.find(castStr, "q", 1, true) ~= nil,
+            },
+            enPassant = (fields[4] and fields[4] ~= "-") and string.lower(fields[4]) or nil,
+            halfmove = tonumber(fields[5]) or 0,
+            fullmove = tonumber(fields[6]) or 1,
+            pieceCount = pieceCount,
+        }
+        return board, meta
+    end
+
+    function EngineCore.boardStateToFen(board, meta)
+        local rows = {}
+        for rank = 8, 1, -1 do
+            local row = {}
+            local emptyCount = 0
+            for file = 1, 8 do
+                local piece = board[rank][file]
+                if not piece then
+                    emptyCount += 1
+                else
+                    if emptyCount > 0 then
+                        table.insert(row, tostring(emptyCount))
+                        emptyCount = 0
+                    end
+                    local sym = PIECE_SYMBOLS[piece.kind] or "p"
+                    if piece.color == "white" then
+                        sym = string.upper(sym)
+                    end
+                    table.insert(row, sym)
+                end
+            end
+            if emptyCount > 0 then
+                table.insert(row, tostring(emptyCount))
+            end
+            table.insert(rows, table.concat(row))
+        end
+        local c = meta.castling or {}
+        local cast = ""
+        if c.K then cast ..= "K" end
+        if c.Q then cast ..= "Q" end
+        if c.k then cast ..= "k" end
+        if c.q then cast ..= "q" end
+        if cast == "" then cast = "-" end
+        return table.concat(rows, "/")
+            .. " " .. (meta.turn == "black" and "b" or "w")
+            .. " " .. cast
+            .. " " .. (meta.enPassant or "-")
+            .. " " .. tostring(meta.halfmove or 0)
+            .. " " .. tostring(meta.fullmove or 1)
+    end
+
+    local function withBoardTrackerState(board, meta, fn)
+        local savedK, savedQ, savedk, savedq = BoardTracker.castling.K, BoardTracker.castling.Q, BoardTracker.castling.k, BoardTracker.castling.q
+        local savedEp = BoardTracker.enPassantSquare
+        local savedHash = BoardTracker.currentPieceHash
+        BoardTracker.castling.K = meta.castling.K == true
+        BoardTracker.castling.Q = meta.castling.Q == true
+        BoardTracker.castling.k = meta.castling.k == true
+        BoardTracker.castling.q = meta.castling.q == true
+        BoardTracker.enPassantSquare = meta.enPassant
+        BoardTracker.currentPieceHash = BoardTracker.pieceHash(board)
+        local ok, r1, r2, r3, r4 = pcall(fn)
+        BoardTracker.castling.K = savedK
+        BoardTracker.castling.Q = savedQ
+        BoardTracker.castling.k = savedk
+        BoardTracker.castling.q = savedq
+        BoardTracker.enPassantSquare = savedEp
+        BoardTracker.currentPieceHash = savedHash
+        if not ok then
+            return nil
+        end
+        return r1, r2, r3, r4
+    end
+
+    function EngineCore.legalMovesForFen(fen)
+        local board, meta = EngineCore.fenToBoardState(fen)
+        if not board or not meta then
+            return {}, board, meta
+        end
+        local moves = withBoardTrackerState(board, meta, function()
+            return generateLegalMoves(board, meta.turn)
+        end) or {}
+        return moves, board, meta
+    end
+
+    function EngineCore.applyUciToFenAndSan(fen, rawUci)
+        local board, meta = EngineCore.fenToBoardState(fen)
+        if not board or not meta or type(rawUci) ~= "string" or #rawUci < 4 then
+            return nil, rawUci, nil, nil
+        end
+        local normUci = EngineCore.normalizeCastlingUci(board, meta.turn, string.lower(rawUci))
+        local ff = string.byte(string.sub(normUci, 1, 1)) - 96
+        local fr = tonumber(string.sub(normUci, 2, 2))
+        local tf = string.byte(string.sub(normUci, 3, 3)) - 96
+        local tr = tonumber(string.sub(normUci, 4, 4))
+        local promChar = string.sub(normUci, 5, 5)
+        local promKind = promChar == "q" and "queen"
+            or (promChar == "r" and "rook"
+            or (promChar == "b" and "bishop"
+            or (promChar == "n" and "knight" or nil)))
+
+        return withBoardTrackerState(board, meta, function()
+            local legal = generateLegalMoves(board, meta.turn)
+            local chosen = nil
+            for _, mv in ipairs(legal) do
+                if mv.fromFile == ff and mv.fromRank == fr and mv.toFile == tf and mv.toRank == tr and mv.promotion == promKind then
+                    chosen = mv
+                    break
+                end
+            end
+            if not chosen then
+                return nil, rawUci, nil, nil
+            end
+
+            local nextBoard = chosen._nextBoard or applyMove(board, chosen)
+            local nextCast = {
+                K = meta.castling.K,
+                Q = meta.castling.Q,
+                k = meta.castling.k,
+                q = meta.castling.q,
+            }
+            if chosen.piece.kind == "king" then
+                if meta.turn == "white" then nextCast.K, nextCast.Q = false, false else nextCast.k, nextCast.q = false, false end
+            elseif chosen.piece.kind == "rook" then
+                if chosen.fromFile == 8 and chosen.fromRank == 1 then nextCast.K = false
+                elseif chosen.fromFile == 1 and chosen.fromRank == 1 then nextCast.Q = false
+                elseif chosen.fromFile == 8 and chosen.fromRank == 8 then nextCast.k = false
+                elseif chosen.fromFile == 1 and chosen.fromRank == 8 then nextCast.q = false end
+            end
+            if chosen.toFile == 8 and chosen.toRank == 1 then nextCast.K = false
+            elseif chosen.toFile == 1 and chosen.toRank == 1 then nextCast.Q = false
+            elseif chosen.toFile == 8 and chosen.toRank == 8 then nextCast.k = false
+            elseif chosen.toFile == 1 and chosen.toRank == 8 then nextCast.q = false end
+
+            local nextEp = nil
+            if chosen.piece.kind == "pawn" and math.abs(chosen.toRank - chosen.fromRank) == 2 then
+                nextEp = squareName(chosen.fromFile, math.floor((chosen.fromRank + chosen.toRank) / 2))
+            end
+
+            -- Temporarily point BoardTracker at nextBoard so check/mate suffix in moveToNotation evaluates accurately
+            BoardTracker.castling.K, BoardTracker.castling.Q, BoardTracker.castling.k, BoardTracker.castling.q = nextCast.K, nextCast.Q, nextCast.k, nextCast.q
+            BoardTracker.enPassantSquare = nextEp
+            BoardTracker.currentPieceHash = BoardTracker.pieceHash(nextBoard)
+            local san = moveToNotation(board, chosen)
+
+            local nextMeta = {
+                turn = opposite(meta.turn),
+                castling = nextCast,
+                enPassant = nextEp,
+                halfmove = (chosen.piece.kind == "pawn" or chosen.capture) and 0 or ((meta.halfmove or 0) + 1),
+                fullmove = meta.turn == "black" and ((meta.fullmove or 1) + 1) or (meta.fullmove or 1),
+            }
+            return EngineCore.boardStateToFen(nextBoard, nextMeta), san, nextBoard, nextMeta
+        end)
+    end
+end
+
+function EngineCore.get2DBoardGridBounds()
+    if EngineCore.windowFocused == false then
+        return nil
+    end
+    local a1 = find2DBoardSquare("a1")
+    local h1 = find2DBoardSquare("h1")
+    local a8 = find2DBoardSquare("a8")
+    local h8 = find2DBoardSquare("h8")
+    if not a1 or not h1 or not a8 or not h8 then
+        return nil
+    end
+    if not EngineCore.isGuiObjectVisibleOnScreen(a1) or not EngineCore.isGuiObjectVisibleOnScreen(h8) then
+        return nil
+    end
+    local minX = math.min(a1.AbsolutePosition.X, h1.AbsolutePosition.X, a8.AbsolutePosition.X, h8.AbsolutePosition.X)
+    local minY = math.min(a1.AbsolutePosition.Y, h1.AbsolutePosition.Y, a8.AbsolutePosition.Y, h8.AbsolutePosition.Y)
+    local maxX = math.max(
+        a1.AbsolutePosition.X + a1.AbsoluteSize.X,
+        h1.AbsolutePosition.X + h1.AbsoluteSize.X,
+        a8.AbsolutePosition.X + a8.AbsoluteSize.X,
+        h8.AbsolutePosition.X + h8.AbsoluteSize.X
+    )
+    local maxY = math.max(
+        a1.AbsolutePosition.Y + a1.AbsoluteSize.Y,
+        h1.AbsolutePosition.Y + h1.AbsoluteSize.Y,
+        a8.AbsolutePosition.Y + a8.AbsoluteSize.Y,
+        h8.AbsolutePosition.Y + h8.AbsoluteSize.Y
+    )
+    local w = maxX - minX
+    local h = maxY - minY
+    if w <= 24 or h <= 24 then
+        return nil
+    end
+    return {
+        left = minX,
+        top = minY,
+        width = w,
+        height = h,
+        sq = w / 8,
+        flipped = a1.AbsolutePosition.Y < a8.AbsolutePosition.Y,
+    }
+end
+
+function EngineCore.ensureReviewOverlay()
+    if not EngineCore.reviewOverlayGui or not EngineCore.reviewOverlayGui.Parent then
+        local existing = PlayerGui:FindFirstChild("Claude6Gemini_ReviewOverlay")
+        if existing then
+            existing:Destroy()
+        end
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "Claude6Gemini_ReviewOverlay"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = false
+        gui.DisplayOrder = 1495
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        gui.Parent = PlayerGui
+        EngineCore.reviewOverlayGui = gui
+    end
+    return EngineCore.reviewOverlayGui
+end
+
+function EngineCore.clearReviewOverlay()
+    if EngineCore.reviewOverlayGui then
+        EngineCore.reviewOverlayGui:ClearAllChildren()
+    end
+end
+
+function EngineCore.ensureLiveReviewOverlay()
+    if not EngineCore.liveReviewOverlayGui or not EngineCore.liveReviewOverlayGui.Parent then
+        local existing = PlayerGui:FindFirstChild("Claude6Gemini_LiveReviewOverlay")
+        if existing then
+            existing:Destroy()
+        end
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "Claude6Gemini_LiveReviewOverlay"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = false
+        gui.DisplayOrder = 1485
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        gui.Parent = PlayerGui
+        EngineCore.liveReviewOverlayGui = gui
+    end
+    return EngineCore.liveReviewOverlayGui
+end
+
+function EngineCore.clearLiveReviewOverlay()
+    if EngineCore.liveReviewOverlayGui then
+        EngineCore.liveReviewOverlayGui:ClearAllChildren()
+    end
+end
+
+-- Docked Live 2D Eval Bar (flush-left of Chess Club 2D Board)
+do
+    local DockedEvalBar = {
+        enabled = true,
+        lastScore = 0,
+        gui = nil,
+        barFrame = nil,
+        whiteFill = nil,
+        readout = nil,
+    }
+
+    function DockedEvalBar.ensureGui()
+        if DockedEvalBar.gui and DockedEvalBar.gui.Parent and DockedEvalBar.barFrame then
+            return DockedEvalBar.gui
+        end
+        local existing = PlayerGui:FindFirstChild("Claude6Gemini_DockedEvalBar")
+        if existing then
+            existing:Destroy()
+        end
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "Claude6Gemini_DockedEvalBar"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = false
+        gui.DisplayOrder = 1485
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        gui.Parent = PlayerGui
+
+        local bar = Instance.new("Frame")
+        bar.Name = "EvalBarFrame"
+        bar.Size = UDim2.fromOffset(16, 260)
+        bar.Position = UDim2.fromOffset(0, 0)
+        bar.BackgroundColor3 = Color3.fromRGB(24, 26, 34)
+        bar.BorderSizePixel = 0
+        bar.ClipsDescendants = true
+        bar.Visible = false
+        bar.Parent = gui
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 5)
+        corner.Parent = bar
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(95, 112, 160)
+        stroke.Transparency = 0.4
+        stroke.Thickness = 1
+        stroke.Parent = bar
+
+        local fill = Instance.new("Frame")
+        fill.Name = "WhiteFill"
+        fill.AnchorPoint = Vector2.new(0, 1)
+        fill.Position = UDim2.fromScale(0, 1)
+        fill.Size = UDim2.fromScale(1, 0.5)
+        fill.BackgroundColor3 = Color3.fromRGB(238, 240, 246)
+        fill.BorderSizePixel = 0
+        fill.Parent = bar
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = "ScoreReadout"
+        lbl.AnchorPoint = Vector2.new(0.5, 0)
+        lbl.Position = UDim2.new(0.5, 0, 0, 4)
+        lbl.Size = UDim2.new(1, -2, 0, 18)
+        lbl.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
+        lbl.BackgroundTransparency = 0.25
+        lbl.BorderSizePixel = 0
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = "0.0"
+        lbl.TextSize = 8
+        lbl.TextColor3 = Color3.fromRGB(244, 245, 250)
+        lbl.ZIndex = 4
+        lbl.Parent = bar
+
+        local lc = Instance.new("UICorner")
+        lc.CornerRadius = UDim.new(0, 4)
+        lc.Parent = lbl
+
+        DockedEvalBar.gui = gui
+        DockedEvalBar.barFrame = bar
+        DockedEvalBar.whiteFill = fill
+        DockedEvalBar.readout = lbl
+        return gui
+    end
+
+    local function formatShortEval(whiteCp)
+        if math.abs(whiteCp) >= MATE_SCORE - 200 then
+            local plies = math.max(1, MATE_SCORE - math.abs(whiteCp))
+            local moves = math.max(1, math.ceil(plies / 2))
+            return (whiteCp >= 0 and "M" or "-M") .. tostring(moves)
+        end
+        local pawns = whiteCp / 100
+        if math.abs(pawns) < 0.05 then
+            return "0.0"
+        end
+        return string.format("%+.1f", pawns)
+    end
+
+    function DockedEvalBar.syncGeometry()
+        if not DockedEvalBar.enabled or EngineCore.windowFocused == false then
+            if DockedEvalBar.barFrame then
+                DockedEvalBar.barFrame.Visible = false
+            end
+            return
+        end
+        local bounds = EngineCore.get2DBoardGridBounds()
+        if not bounds then
+            if DockedEvalBar.barFrame then
+                DockedEvalBar.barFrame.Visible = false
+            end
+            return
+        end
+        local gui = DockedEvalBar.ensureGui()
+        local bar = DockedEvalBar.barFrame
+        local origin = gui.AbsolutePosition
+        local barX = math.max(4, math.floor((bounds.left - origin.X) - 22 + 0.5))
+        local barY = math.floor((bounds.top - origin.Y) + 0.5)
+        bar.Position = UDim2.fromOffset(barX, barY)
+        bar.Size = UDim2.fromOffset(16, math.max(60, math.floor(bounds.height + 0.5)))
+        bar.Visible = true
+
+        local whiteRatio = math.clamp(0.5 + (tonumber(DockedEvalBar.lastScore) or 0) / 2200, 0.04, 0.96)
+        local fill = DockedEvalBar.whiteFill
+        if bounds.flipped then
+            fill.AnchorPoint = Vector2.new(0, 0)
+            fill.Position = UDim2.fromScale(0, 0)
+        else
+            fill.AnchorPoint = Vector2.new(0, 1)
+            fill.Position = UDim2.fromScale(0, 1)
+        end
+        fill.Size = UDim2.fromScale(1, whiteRatio)
+
+        local whiteLeading = (tonumber(DockedEvalBar.lastScore) or 0) >= 0
+        local putAtBottom = (whiteLeading and not bounds.flipped) or ((not whiteLeading) and bounds.flipped)
+        if putAtBottom then
+            DockedEvalBar.readout.AnchorPoint = Vector2.new(0.5, 1)
+            DockedEvalBar.readout.Position = UDim2.new(0.5, 0, 1, -4)
+        else
+            DockedEvalBar.readout.AnchorPoint = Vector2.new(0.5, 0)
+            DockedEvalBar.readout.Position = UDim2.new(0.5, 0, 0, 4)
+        end
+    end
+
+    function DockedEvalBar.update(whiteScore)
+        DockedEvalBar.lastScore = tonumber(whiteScore) or 0
+        DockedEvalBar.syncGeometry()
+        if DockedEvalBar.readout and DockedEvalBar.whiteFill then
+            DockedEvalBar.readout.Text = formatShortEval(DockedEvalBar.lastScore)
+            local bounds = EngineCore.get2DBoardGridBounds()
+            local whiteRatio = math.clamp(0.5 + DockedEvalBar.lastScore / 2200, 0.04, 0.96)
+            TweenService:Create(
+                DockedEvalBar.whiteFill,
+                TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { Size = UDim2.fromScale(1, whiteRatio) }
+            ):Play()
+            if bounds then
+                local whiteLeading = DockedEvalBar.lastScore >= 0
+                local putAtBottom = (whiteLeading and not bounds.flipped) or ((not whiteLeading) and bounds.flipped)
+                DockedEvalBar.readout.AnchorPoint = Vector2.new(0.5, putAtBottom and 1 or 0)
+                DockedEvalBar.readout.Position = putAtBottom and UDim2.new(0.5, 0, 1, -4) or UDim2.new(0.5, 0, 0, 4)
+            end
+        end
+    end
+
+    function DockedEvalBar.destroy()
+        if DockedEvalBar.gui then
+            pcall(function() DockedEvalBar.gui:Destroy() end)
+            DockedEvalBar.gui = nil
+            DockedEvalBar.barFrame = nil
+            DockedEvalBar.whiteFill = nil
+            DockedEvalBar.readout = nil
+        end
+    end
+
+    EngineCore.DockedEvalBar = DockedEvalBar
+end
+
+-- ============================================================================
+-- Claude 6 Gemini Edition: FairPlay Layer, ReviewAnimator, & Stockfish ReviewSystem
+-- ============================================================================
+do
+    local FairPlay = {
+        mode = "Off",
+        modeOrder = { "Off", "Balanced", "Strict" },
+        advisoryOnly = true,
+        modeProfiles = {
+            Off = {
+                label = "OFF",
+                bookMin = 0, bookMax = 0,
+                baseMin = 0, baseMax = 0,
+                complexBonus = 0,
+                maxHumanLossCp = 0,
+                varianceChance = 0,
+                lowClockSec = 0,
+            },
+            Balanced = {
+                label = "BALANCED",
+                bookMin = 0.32, bookMax = 1.25,
+                baseMin = 0.85, baseMax = 2.65,
+                complexBonus = 0.75,
+                maxHumanLossCp = 20,
+                varianceChance = 0.22,
+                lowClockSec = 0.14,
+            },
+            Strict = {
+                label = "STRICT",
+                bookMin = 0.55, bookMax = 1.85,
+                baseMin = 1.35, baseMax = 3.90,
+                complexBonus = 1.15,
+                maxHumanLossCp = 35,
+                varianceChance = 0.34,
+                lowClockSec = 0.22,
+            },
+        },
+        lastDelay = 0,
+        lastHumanized = false,
+    }
+
+    function FairPlay.getProfile(modeOverride)
+        local m = modeOverride or FairPlay.mode or "Off"
+        return FairPlay.modeProfiles[m] or FairPlay.modeProfiles.Off, m
+    end
+
+    function FairPlay.computeThinkDelay(ctx)
+        ctx = ctx or {}
+        local profile, activeMode = FairPlay.getProfile(ctx.mode)
+        if activeMode == "Off" then
+            return 0
+        end
+        local u = type(ctx.randomUnit) == "number" and math.clamp(ctx.randomUnit, 0, 1) or math.random()
+        local isSimple = ctx.isBook == true or ctx.isForced == true or (ctx.moveCount and ctx.moveCount <= 2)
+        local targetTotal
+        if isSimple then
+            targetTotal = profile.bookMin + (profile.bookMax - profile.bookMin) * u
+        else
+            targetTotal = profile.baseMin + (profile.baseMax - profile.baseMin) * u
+            if ctx.sharpPosition then
+                targetTotal = targetTotal + profile.complexBonus * (0.4 + 0.6 * u)
+            end
+            if type(ctx.ply) == "number" and ctx.ply <= 8 then
+                targetTotal = targetTotal * 0.78
+            end
+        end
+
+        local myClock = ctx.myClock
+        if type(myClock) == "number" and myClock > 0 then
+            if myClock < 8 then
+                targetTotal = math.min(targetTotal, profile.lowClockSec)
+            elseif myClock < 25 then
+                targetTotal = math.min(targetTotal, activeMode == "Strict" and 1.15 or 0.75)
+            end
+        end
+
+        local alreadySpent = tonumber(ctx.searchElapsed) or 0
+        return math.max(0, targetTotal - alreadySpent)
+    end
+
+    function FairPlay.waitForPacing(seconds, cancelFn)
+        local waitSec = tonumber(seconds) or 0
+        FairPlay.lastDelay = waitSec
+        if waitSec <= 0.02 then
+            return true
+        end
+        local deadline = os.clock() + waitSec
+        while HUB.alive() and os.clock() < deadline do
+            if cancelFn and cancelFn() then
+                return false
+            end
+            task.wait(math.min(0.05, math.max(0.01, deadline - os.clock())))
+        end
+        return HUB.alive() and not (cancelFn and cancelFn())
+    end
+
+    function FairPlay.applyMoveHumanization(board, selectedSide, safeCandidates, info, rngUnit)
+        FairPlay.lastHumanized = false
+        local profile, activeMode = FairPlay.getProfile()
+        if activeMode == "Off" or not safeCandidates or #safeCandidates < 2 then
+            return safeCandidates
+        end
+        if EngineCore.eloSkill and EngineCore.eloSkill ~= "Full" then
+            return safeCandidates
+        end
+        if info and info.book then
+            return safeCandidates
+        end
+
+        local best = safeCandidates[1]
+        if not best or not best.move then
+            return safeCandidates
+        end
+        local bestRel = EngineCore.relativeCandidateScore(best, selectedSide)
+        if math.abs(bestRel) >= MATE_SCORE - 500 then
+            return safeCandidates
+        end
+
+        local viable = {}
+        for i = 2, #safeCandidates do
+            local cand = safeCandidates[i]
+            local rel = EngineCore.relativeCandidateScore(cand, selectedSide)
+            local loss = bestRel - rel
+            if math.abs(rel) < MATE_SCORE - 500 and loss <= profile.maxHumanLossCp then
+                table.insert(viable, cand)
+            end
+        end
+        if #viable == 0 then
+            return safeCandidates
+        end
+
+        local roll = type(rngUnit) == "number" and rngUnit or math.random()
+        if roll > profile.varianceChance then
+            return safeCandidates
+        end
+
+        local chosen = viable[1]
+        chosen.fairPlayAdjusted = true
+        FairPlay.lastHumanized = true
+        local reordered = { chosen }
+        for _, cand in ipairs(safeCandidates) do
+            if cand ~= chosen then
+                table.insert(reordered, cand)
+            end
+        end
+        return reordered
+    end
+
+    function FairPlay.runSelfTest()
+        local failures = {}
+        if FairPlay.advisoryOnly ~= true then
+            table.insert(failures, "advisoryOnly must remain true")
+        end
+        local dOff = FairPlay.computeThinkDelay({ mode = "Off", isBook = false, searchElapsed = 0, randomUnit = 0.5 })
+        if dOff ~= 0 then
+            table.insert(failures, "Off delay expected 0, got " .. tostring(dOff))
+        end
+        local dBal = FairPlay.computeThinkDelay({ mode = "Balanced", isBook = false, searchElapsed = 0.1, randomUnit = 0.5 })
+        if dBal <= 0 or dBal > 3.5 then
+            table.insert(failures, "Balanced delay out of range: " .. tostring(dBal))
+        end
+        local dLowClock = FairPlay.computeThinkDelay({ mode = "Strict", isBook = false, myClock = 5, searchElapsed = 0, randomUnit = 1.0 })
+        if dLowClock > 0.25 then
+            table.insert(failures, "Strict low-clock cap failed: " .. tostring(dLowClock))
+        end
+
+        local savedMode = FairPlay.mode
+        local savedElo = EngineCore.eloSkill
+        FairPlay.mode = "Strict"
+        EngineCore.eloSkill = "Full"
+        local mateCands = {
+            { move = { fromFile = 1, fromRank = 1, toFile = 1, toRank = 2 }, score = MATE_SCORE - 2 },
+            { move = { fromFile = 2, fromRank = 1, toFile = 2, toRank = 2 }, score = 400 },
+        }
+        local outMate = FairPlay.applyMoveHumanization(nil, "white", mateCands, nil, 0.0)
+        if outMate[1] ~= mateCands[1] then
+            table.insert(failures, "FairPlay dropped a forced mate")
+        end
+        local wideCands = {
+            { move = { fromFile = 1, fromRank = 1, toFile = 1, toRank = 2 }, score = 100 },
+            { move = { fromFile = 2, fromRank = 1, toFile = 2, toRank = 2 }, score = 40 },
+        }
+        local outWide = FairPlay.applyMoveHumanization(nil, "white", wideCands, nil, 0.0)
+        if outWide[1] ~= wideCands[1] then
+            table.insert(failures, "FairPlay exceeded 35cp tolerance")
+        end
+        local nearCands = {
+            { move = { fromFile = 1, fromRank = 1, toFile = 1, toRank = 2 }, score = 50 },
+            { move = { fromFile = 2, fromRank = 1, toFile = 2, toRank = 2 }, score = 32 },
+        }
+        local outNear = FairPlay.applyMoveHumanization(nil, "white", nearCands, nil, 0.05)
+        if outNear[1] ~= nearCands[2] then
+            table.insert(failures, "FairPlay failed to select near-equal candidate within tolerance")
+        end
+        FairPlay.mode = savedMode
+        EngineCore.eloSkill = savedElo
+
+        return {
+            passed = #failures == 0,
+            failures = failures,
+            summary = #failures == 0
+                and "FairPlay self-test PASSED (Off=0s, clock caps, mate guard, <=35cp variance)."
+                or ("FairPlay self-test FAILED: " .. table.concat(failures, "; ")),
+        }
+    end
+
+    EngineCore.FairPlay = FairPlay
+end
+
+do
+    local CLS_STYLES = {
+        brilliant = { label = "Brilliant", short = "Brilliant", sym = "!!", color = Color3.fromRGB(28, 200, 180), tint = Color3.fromRGB(28, 200, 180) },
+        great = { label = "Great Move", short = "Great", sym = "!", color = Color3.fromRGB(91, 132, 177), tint = Color3.fromRGB(74, 119, 168), textColor = Color3.fromRGB(74, 119, 168) },
+        best = { label = "Best", short = "Best", sym = "★", color = Color3.fromRGB(129, 182, 76), tint = Color3.fromRGB(129, 182, 76) },
+        excellent = { label = "Excellent", short = "Excel", sym = "✓", color = Color3.fromRGB(150, 198, 92), tint = Color3.fromRGB(150, 198, 92) },
+        good = { label = "Good", short = "Good", sym = "✓", color = Color3.fromRGB(145, 162, 148), tint = Color3.fromRGB(145, 162, 148) },
+        book = { label = "Book", short = "Book", sym = "B", color = Color3.fromRGB(186, 152, 108), tint = Color3.fromRGB(186, 152, 108) },
+        forced = { label = "Forced", short = "Forced", sym = "•", color = Color3.fromRGB(148, 156, 170), tint = Color3.fromRGB(148, 156, 170) },
+        inaccuracy = { label = "Inaccuracy", short = "Inacc", sym = "?!", color = Color3.fromRGB(240, 200, 70), tint = Color3.fromRGB(240, 200, 70) },
+        mistake = { label = "Mistake", short = "Mistake", sym = "?", color = Color3.fromRGB(240, 146, 60), tint = Color3.fromRGB(240, 146, 60) },
+        miss = { label = "Miss", short = "Miss", sym = "✕", color = Color3.fromRGB(232, 118, 108), tint = Color3.fromRGB(232, 118, 108) },
+        blunder = { label = "Blunder", short = "Blunder", sym = "??", color = Color3.fromRGB(215, 70, 60), tint = Color3.fromRGB(215, 70, 60) },
+    }
+
+    local PIECE_UNICODE = {
+        white = { king = "♔", queen = "♕", rook = "♖", bishop = "♗", knight = "♘", pawn = "♙" },
+        black = { king = "♚", queen = "♛", rook = "♜", bishop = "♝", knight = "♞", pawn = "♟" },
+    }
+
+    local ReviewAnimator = {
+        animToken = 0,
+        activeTweens = {},
+        transientNodes = {},
+        syncBoardContainer = nil,
+        staticBadgeNode = nil,
+        liveContainer = nil,
+        CLS_STYLES = CLS_STYLES,
+    }
+
+    local function trackTween(tw)
+        if tw then
+            table.insert(ReviewAnimator.activeTweens, tw)
+        end
+        return tw
+    end
+
+    local function trackNode(obj)
+        if obj then
+            table.insert(ReviewAnimator.transientNodes, obj)
+        end
+        return obj
+    end
+
+    function ReviewAnimator.cancel()
+        ReviewAnimator.animToken += 1
+        for _, tw in ipairs(ReviewAnimator.activeTweens) do
+            pcall(function() tw:Cancel() end)
+        end
+        table.clear(ReviewAnimator.activeTweens)
+        for _, node in ipairs(ReviewAnimator.transientNodes) do
+            pcall(function()
+                if node and node.Parent then
+                    node:Destroy()
+                end
+            end)
+        end
+        table.clear(ReviewAnimator.transientNodes)
+    end
+
+    function ReviewAnimator.clearLiveVisuals()
+        if ReviewAnimator.liveContainer then
+            pcall(function() ReviewAnimator.liveContainer:Destroy() end)
+            ReviewAnimator.liveContainer = nil
+        end
+        EngineCore.clearLiveReviewOverlay()
+    end
+
+    function ReviewAnimator.clearBoardVisuals()
+        ReviewAnimator.cancel()
+        if ReviewAnimator.syncBoardContainer then
+            pcall(function() ReviewAnimator.syncBoardContainer:Destroy() end)
+            ReviewAnimator.syncBoardContainer = nil
+        end
+        if ReviewAnimator.staticBadgeNode then
+            pcall(function() ReviewAnimator.staticBadgeNode:Destroy() end)
+            ReviewAnimator.staticBadgeNode = nil
+        end
+        EngineCore.clearReviewOverlay()
+    end
+
+    local function squareRectOnBoard(bounds, overlay, algSq)
+        if not bounds or not overlay or type(algSq) ~= "string" then
+            return nil
+        end
+        local file, rank = squareCoordinates(algSq)
+        if not file or not rank then
+            return nil
+        end
+        local col = bounds.flipped and (8 - file) or (file - 1)
+        local row = bounds.flipped and (rank - 1) or (8 - rank)
+        local sq = bounds.sq
+        local originX = bounds.left - overlay.AbsolutePosition.X
+        local originY = bounds.top - overlay.AbsolutePosition.Y
+        local left = originX + col * sq
+        local top = originY + row * sq
+        return {
+            col = col,
+            row = row,
+            sq = sq,
+            left = left,
+            top = top,
+            center = Vector2.new(left + sq * 0.5, top + sq * 0.5),
+            corner = Vector2.new(left + sq * 0.82, top + sq * 0.18),
+        }
+    end
+
+    local function draw2DArrow(parent, bounds, overlay, fromSq, toSq, color, transparency, zIndex, transient)
+        local rFrom = squareRectOnBoard(bounds, overlay, fromSq)
+        local rTo = squareRectOnBoard(bounds, overlay, toSq)
+        if not rFrom or not rTo then
+            return nil
+        end
+        local delta = rTo.center - rFrom.center
+        local length = delta.Magnitude
+        if length < 6 then
+            return nil
+        end
+        local sq = rTo.sq
+        local angle = math.deg(math.atan2(delta.Y, delta.X))
+        local dir = delta / length
+        local thickness = math.max(5, sq * 0.13)
+        local headSize = thickness * 2.5
+        local tailPos = rFrom.center + dir * (sq * 0.16)
+        local tipPos = rTo.center - dir * (sq * 0.08)
+        local shaftEnd = tipPos - dir * (headSize * 0.52)
+        local shaftLen = math.max(4, (shaftEnd - tailPos).Magnitude)
+        local shaftMid = (tailPos + shaftEnd) * 0.5
+
+        local container = Instance.new("Frame")
+        container.Name = "ReviewArrow"
+        container.BackgroundTransparency = 1
+        container.Size = UDim2.fromScale(1, 1)
+        container.Active = false
+        container.ZIndex = zIndex
+        container.Parent = parent
+        if transient then
+            trackNode(container)
+        end
+
+        local shaft = Instance.new("Frame")
+        shaft.AnchorPoint = Vector2.new(0.5, 0.5)
+        shaft.Position = UDim2.fromOffset(shaftMid.X, shaftMid.Y)
+        shaft.Size = UDim2.fromOffset(shaftLen, thickness)
+        shaft.Rotation = angle
+        shaft.BackgroundColor3 = color
+        shaft.BackgroundTransparency = transparency or 0.15
+        shaft.BorderSizePixel = 0
+        shaft.Active = false
+        shaft.ZIndex = zIndex
+        shaft.Parent = container
+        local shCorner = Instance.new("UICorner")
+        shCorner.CornerRadius = UDim.new(1, 0)
+        shCorner.Parent = shaft
+
+        local headCenter = tipPos - dir * (headSize * 0.36)
+        local head = Instance.new("TextLabel")
+        head.AnchorPoint = Vector2.new(0.5, 0.5)
+        head.Position = UDim2.fromOffset(headCenter.X, headCenter.Y)
+        head.Size = UDim2.fromOffset(headSize, headSize)
+        head.BackgroundTransparency = 1
+        head.Active = false
+        head.Font = Enum.Font.GothamBold
+        head.Text = "▶"
+        head.TextColor3 = color
+        head.TextTransparency = transparency or 0.15
+        head.TextSize = math.max(15, headSize * 1.15)
+        head.Rotation = angle
+        head.ZIndex = zIndex + 1
+        head.Parent = container
+
+        return container
+    end
+
+    local function drawCornerBadge(overlay, rect, clsInfo, zIndex, transient)
+        local sq = rect.sq
+        local diameter = math.max(16, sq * 0.36)
+        local badge = Instance.new("Frame")
+        badge.Name = "ReviewClassBadge"
+        badge.AnchorPoint = Vector2.new(0.5, 0.5)
+        badge.Position = UDim2.fromOffset(rect.corner.X, rect.corner.Y)
+        badge.Size = UDim2.fromOffset(diameter, diameter)
+        badge.BackgroundColor3 = clsInfo.color
+        badge.BorderSizePixel = 0
+        badge.Active = false
+        badge.ZIndex = zIndex
+        badge.Parent = overlay
+        if transient then
+            trackNode(badge)
+        end
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(1, 0)
+        corner.Parent = badge
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.new(1, 1, 1)
+        stroke.Thickness = 1.5
+        stroke.Transparency = 0.18
+        stroke.Parent = badge
+
+        local lbl = Instance.new("TextLabel")
+        lbl.BackgroundTransparency = 1
+        lbl.Size = UDim2.fromScale(1, 1)
+        lbl.Active = false
+        lbl.Font = Enum.Font.GothamBlack
+        lbl.Text = clsInfo.sym ~= "" and clsInfo.sym or "•"
+        lbl.TextColor3 = Color3.new(1, 1, 1)
+        lbl.TextScaled = true
+        lbl.ZIndex = zIndex + 1
+        lbl.Parent = badge
+
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0.12, 0)
+        pad.PaddingRight = UDim.new(0.12, 0)
+        pad.PaddingTop = UDim.new(0.12, 0)
+        pad.PaddingBottom = UDim.new(0.12, 0)
+        pad.Parent = lbl
+
+        return badge
+    end
+
+    function ReviewAnimator.renderReviewState(fen, fromSq, toSq, rec, useSyncBoardOverlay)
+        ReviewAnimator.clearBoardVisuals()
+        if not EngineCore.windowFocused then
+            return
+        end
+        local bounds = EngineCore.get2DBoardGridBounds()
+        if not bounds then
+            return
+        end
+        local overlay = EngineCore.ensureReviewOverlay()
+        overlay.Enabled = true
+
+        local clsName = rec and rec.cls or nil
+        local clsInfo = clsName and CLS_STYLES[clsName] or nil
+        local originX = bounds.left - overlay.AbsolutePosition.X
+        local originY = bounds.top - overlay.AbsolutePosition.Y
+        local sizeX = bounds.width
+        local sq = bounds.sq
+        local fromLow = fromSq and string.lower(fromSq)
+        local toLow = toSq and string.lower(toSq)
+
+        if useSyncBoardOverlay and fen then
+            local boardLayer = Instance.new("Frame")
+            boardLayer.Name = "ReviewSyncBoard"
+            boardLayer.Position = UDim2.fromOffset(originX, originY)
+            boardLayer.Size = UDim2.fromOffset(sizeX, sizeX)
+            boardLayer.BackgroundColor3 = Color3.fromRGB(30, 32, 40)
+            boardLayer.BorderSizePixel = 0
+            boardLayer.Active = false
+            boardLayer.ClipsDescendants = true
+            boardLayer.ZIndex = 10
+            boardLayer.Parent = overlay
+            ReviewAnimator.syncBoardContainer = boardLayer
+
+            local lightSq = Color3.fromRGB(232, 235, 224)
+            local darkSq = Color3.fromRGB(115, 138, 102)
+            for rank = 1, 8 do
+                for file = 1, 8 do
+                    local sqNm = squareName(file, rank)
+                    local col = bounds.flipped and (8 - file) or (file - 1)
+                    local row = bounds.flipped and (rank - 1) or (8 - rank)
+                    local isLight = ((file + rank) % 2) == 1
+                    local tile = Instance.new("Frame")
+                    tile.Position = UDim2.fromOffset(col * sq, row * sq)
+                    tile.Size = UDim2.fromOffset(math.ceil(sq), math.ceil(sq))
+                    tile.BackgroundColor3 = isLight and lightSq or darkSq
+                    tile.BorderSizePixel = 0
+                    tile.Active = false
+                    tile.ZIndex = 10
+                    tile.Parent = boardLayer
+
+                    if sqNm == fromLow then
+                        local srcTint = Instance.new("Frame")
+                        srcTint.Size = UDim2.fromScale(1, 1)
+                        srcTint.BackgroundColor3 = Color3.fromRGB(246, 232, 120)
+                        srcTint.BackgroundTransparency = 0.58
+                        srcTint.BorderSizePixel = 0
+                        srcTint.Active = false
+                        srcTint.ZIndex = 11
+                        srcTint.Parent = tile
+                    elseif sqNm == toLow and clsName ~= "great" and clsName ~= "brilliant" then
+                        local dstTint = Instance.new("Frame")
+                        dstTint.Size = UDim2.fromScale(1, 1)
+                        dstTint.BackgroundColor3 = clsInfo and clsInfo.tint or Color3.fromRGB(246, 232, 120)
+                        dstTint.BackgroundTransparency = clsInfo and 0.56 or 0.58
+                        dstTint.BorderSizePixel = 0
+                        dstTint.Active = false
+                        dstTint.ZIndex = 11
+                        dstTint.Parent = tile
+                    end
+                end
+            end
+
+            if fromLow and toLow and fromLow ~= toLow and clsName ~= "brilliant" then
+                local arrowColor = (clsName == "mistake" or clsName == "blunder" or clsName == "miss")
+                    and (clsInfo and clsInfo.color or THEME.warning)
+                    or Color3.fromRGB(102, 168, 224)
+                draw2DArrow(overlay, bounds, overlay, fromLow, toLow, arrowColor, 0.28, 20, false)
+            end
+
+            local boardState = EngineCore.fenToBoardState(fen)
+            if boardState then
+                for rank = 1, 8 do
+                    for file = 1, 8 do
+                        local p = boardState[rank][file]
+                        if p then
+                            local col = bounds.flipped and (8 - file) or (file - 1)
+                            local row = bounds.flipped and (rank - 1) or (8 - rank)
+                            local glyph = PIECE_UNICODE[p.color] and PIECE_UNICODE[p.color][p.kind] or "?"
+                            local pl = Instance.new("TextLabel")
+                            pl.Position = UDim2.fromOffset(col * sq, row * sq)
+                            pl.Size = UDim2.fromOffset(sq, sq)
+                            pl.BackgroundTransparency = 1
+                            pl.Active = false
+                            pl.Font = Enum.Font.GothamBold
+                            pl.Text = glyph
+                            pl.TextColor3 = p.color == "white" and Color3.fromRGB(252, 252, 250) or Color3.fromRGB(26, 28, 34)
+                            pl.TextStrokeColor3 = p.color == "white" and Color3.fromRGB(28, 30, 36) or Color3.fromRGB(235, 238, 245)
+                            pl.TextStrokeTransparency = p.color == "white" and 0.12 or 0.55
+                            pl.TextSize = math.max(18, math.floor(sq * 0.74))
+                            pl.ZIndex = 30
+                            pl.Parent = boardLayer
+                        end
+                    end
+                end
+            end
+        elseif clsInfo and toLow and clsName ~= "great" and clsName ~= "brilliant" then
+            local rDst = squareRectOnBoard(bounds, overlay, toLow)
+            if rDst then
+                local dstTint = trackNode(Instance.new("Frame"))
+                dstTint.Position = UDim2.fromOffset(rDst.left, rDst.top)
+                dstTint.Size = UDim2.fromOffset(math.ceil(sq), math.ceil(sq))
+                dstTint.BackgroundColor3 = clsInfo.tint
+                dstTint.BackgroundTransparency = 0.62
+                dstTint.BorderSizePixel = 0
+                dstTint.Active = false
+                dstTint.ZIndex = 12
+                dstTint.Parent = overlay
+            end
+        end
+
+        if clsName == "great" or clsName == "brilliant" then
+            EngineCore.playMoveClassificationAnim(clsName, fromSq, toSq)
+        elseif clsInfo and toSq then
+            local rect = squareRectOnBoard(bounds, overlay, toSq)
+            if rect then
+                ReviewAnimator.staticBadgeNode = drawCornerBadge(overlay, rect, clsInfo, 42, false)
+            end
+        end
+    end
+
+    function ReviewAnimator.playMoveClassificationAnim(classification, fromSquare, toSquare)
+        ReviewAnimator.cancel()
+        local cls = string.lower(tostring(classification or ""))
+        if cls ~= "great" and cls ~= "brilliant" then
+            return false
+        end
+        if not toSquare or type(toSquare) ~= "string" then
+            return false
+        end
+        local bounds = EngineCore.get2DBoardGridBounds()
+        if not bounds then
+            return false
+        end
+
+        local overlay = EngineCore.ensureReviewOverlay()
+        overlay.Enabled = true
+        local rect = squareRectOnBoard(bounds, overlay, toSquare)
+        if not rect then
+            return false
+        end
+
+        local token = ReviewAnimator.animToken
+        local isBrilliant = (cls == "brilliant")
+        local accentColor = isBrilliant and Color3.fromRGB(28, 200, 180) or Color3.fromRGB(91, 132, 177)
+        local highlightColor = isBrilliant and Color3.fromRGB(28, 200, 180) or Color3.fromRGB(74, 119, 168)
+        local textColor = isBrilliant and Color3.fromRGB(22, 166, 150) or Color3.fromRGB(74, 119, 168)
+        local sym = isBrilliant and "!!" or "!"
+        local bannerText = isBrilliant and "Brilliant" or "Great Move"
+        local sq = rect.sq
+
+        local hl = trackNode(Instance.new("Frame"))
+        hl.Name = "ReviewAnimHighlight"
+        hl.Position = UDim2.fromOffset(rect.left, rect.top)
+        hl.Size = UDim2.fromOffset(math.ceil(sq), math.ceil(sq))
+        hl.BackgroundColor3 = highlightColor
+        hl.BackgroundTransparency = isBrilliant and 0.45 or 0.50
+        hl.BorderSizePixel = 0
+        hl.Active = false
+        hl.ZIndex = 12
+        hl.Parent = overlay
+
+        if isBrilliant and fromSquare and toSquare and string.lower(fromSquare) ~= string.lower(toSquare) then
+            draw2DArrow(overlay, bounds, overlay, fromSquare, toSquare, accentColor, 0.16, 22, true)
+        end
+
+        local pillWidth = math.clamp(sq * (isBrilliant and 1.78 or 1.98), 104, 168)
+        local pillHeight = math.clamp(sq * 0.48, 28, 38)
+        local finalDiameter = math.max(16, sq * 0.36)
+
+        local boardLeft = bounds.left - overlay.AbsolutePosition.X
+        local boardTop = bounds.top - overlay.AbsolutePosition.Y
+        local boardRight = boardLeft + bounds.width
+        local pillX = math.clamp(rect.center.X, boardLeft + pillWidth * 0.5 + 4, boardRight - pillWidth * 0.5 - 4)
+        local pillY = math.max(boardTop + pillHeight * 0.5 + 4, rect.top - pillHeight * 0.25)
+
+        local shadow = trackNode(Instance.new("Frame"))
+        shadow.Name = "ReviewAnimShadow"
+        shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+        shadow.Position = UDim2.fromOffset(pillX, pillY + 3)
+        shadow.Size = UDim2.fromOffset(pillWidth + 6, pillHeight + 6)
+        shadow.BackgroundColor3 = Color3.new(0, 0, 0)
+        shadow.BackgroundTransparency = 0.85
+        shadow.BorderSizePixel = 0
+        shadow.Active = false
+        shadow.ZIndex = 44
+        shadow.Parent = overlay
+        local shC = Instance.new("UICorner")
+        shC.CornerRadius = UDim.new(1, 0)
+        shC.Parent = shadow
+
+        local pill = trackNode(Instance.new("Frame"))
+        pill.Name = "ReviewAnimPill"
+        pill.AnchorPoint = Vector2.new(0.5, 0.5)
+        pill.Position = UDim2.fromOffset(pillX, pillY)
+        pill.Size = UDim2.fromOffset(pillWidth, pillHeight)
+        pill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        pill.BackgroundTransparency = 0.35
+        pill.BorderSizePixel = 0
+        pill.Active = false
+        pill.ClipsDescendants = true
+        pill.ZIndex = 46
+        pill.Parent = overlay
+
+        local pillCorner = Instance.new("UICorner")
+        pillCorner.CornerRadius = UDim.new(1, 0)
+        pillCorner.Parent = pill
+
+        local pillScale = Instance.new("UIScale")
+        pillScale.Scale = 0.8
+        pillScale.Parent = pill
+
+        local iconBadge = Instance.new("Frame")
+        iconBadge.Name = "IconCircle"
+        iconBadge.AnchorPoint = Vector2.new(0, 0.5)
+        iconBadge.Position = UDim2.new(0, 5, 0.5, 0)
+        iconBadge.Size = UDim2.fromOffset(pillHeight - 10, pillHeight - 10)
+        iconBadge.BackgroundColor3 = isBrilliant and Color3.fromRGB(28, 200, 180) or Color3.fromRGB(74, 119, 168)
+        iconBadge.BorderSizePixel = 0
+        iconBadge.Active = false
+        iconBadge.ZIndex = 47
+        iconBadge.Parent = pill
+        local icCorner = Instance.new("UICorner")
+        icCorner.CornerRadius = UDim.new(1, 0)
+        icCorner.Parent = iconBadge
+
+        local iconTxt = Instance.new("TextLabel")
+        iconTxt.BackgroundTransparency = 1
+        iconTxt.Size = UDim2.fromScale(1, 1)
+        iconTxt.Active = false
+        iconTxt.Font = Enum.Font.GothamBlack
+        iconTxt.Text = sym
+        iconTxt.TextColor3 = Color3.new(1, 1, 1)
+        iconTxt.TextScaled = true
+        iconTxt.ZIndex = 48
+        iconTxt.Parent = iconBadge
+
+        local label = Instance.new("TextLabel")
+        label.Name = "BannerText"
+        label.BackgroundTransparency = 1
+        label.Position = UDim2.fromOffset(pillHeight - 2, 0)
+        label.Size = UDim2.new(1, -(pillHeight + 4), 1, 0)
+        label.Active = false
+        label.Font = Enum.Font.GothamBold
+        label.Text = bannerText
+        label.TextColor3 = textColor
+        label.TextSize = math.clamp(math.floor(pillHeight * 0.44), 11, 15)
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.ZIndex = 47
+        label.Parent = pill
+
+        local collapsedSym = Instance.new("TextLabel")
+        collapsedSym.Name = "CollapsedSym"
+        collapsedSym.BackgroundTransparency = 1
+        collapsedSym.Size = UDim2.fromScale(1, 1)
+        collapsedSym.Active = false
+        collapsedSym.Font = Enum.Font.GothamBlack
+        collapsedSym.Text = sym
+        collapsedSym.TextColor3 = Color3.new(1, 1, 1)
+        collapsedSym.TextTransparency = 1
+        collapsedSym.TextScaled = true
+        collapsedSym.ZIndex = 49
+        collapsedSym.Parent = pill
+        local cPad = Instance.new("UIPadding")
+        cPad.PaddingLeft = UDim.new(0.12, 0)
+        cPad.PaddingRight = UDim.new(0.12, 0)
+        cPad.PaddingTop = UDim.new(0.12, 0)
+        cPad.PaddingBottom = UDim.new(0.12, 0)
+        cPad.Parent = collapsedSym
+
+        trackTween(TweenService:Create(pillScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1.05 })):Play()
+        trackTween(TweenService:Create(pill, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.02 })):Play()
+        trackTween(TweenService:Create(shadow, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.68 })):Play()
+
+        task.spawn(function()
+            task.wait(0.08)
+            if not HUB.alive() or token ~= ReviewAnimator.animToken then return end
+            trackTween(TweenService:Create(pillScale, TweenInfo.new(0.04, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1.0 })):Play()
+
+            task.wait(0.33)
+            if not HUB.alive() or token ~= ReviewAnimator.animToken then return end
+
+            local collapseInfo = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+            trackTween(TweenService:Create(label, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 1 })):Play()
+            trackTween(TweenService:Create(iconBadge, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 })):Play()
+            trackTween(TweenService:Create(iconTxt, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { TextTransparency = 1 })):Play()
+            trackTween(TweenService:Create(shadow, collapseInfo, {
+                Position = UDim2.fromOffset(rect.corner.X, rect.corner.Y + 1),
+                Size = UDim2.fromOffset(finalDiameter + 3, finalDiameter + 3),
+                BackgroundTransparency = 0.78,
+            })):Play()
+            trackTween(TweenService:Create(pill, collapseInfo, {
+                Position = UDim2.fromOffset(rect.corner.X, rect.corner.Y),
+                Size = UDim2.fromOffset(finalDiameter, finalDiameter),
+                BackgroundColor3 = accentColor,
+                BackgroundTransparency = 0,
+            })):Play()
+            trackTween(TweenService:Create(collapsedSym, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+                TextTransparency = 0,
+            })):Play()
+
+            local badgeStroke = Instance.new("UIStroke")
+            badgeStroke.Color = Color3.new(1, 1, 1)
+            badgeStroke.Thickness = 1.5
+            badgeStroke.Transparency = 0.18
+            badgeStroke.Parent = pill
+        end)
+
+        return true
+    end
+
+    function ReviewAnimator.renderLiveAnnotation(fromSq, toSq, clsName, animateNew)
+        ReviewAnimator.clearLiveVisuals()
+        if not EngineCore.windowFocused or not toSq or type(toSq) ~= "string" then
+            return
+        end
+        local clsInfo = clsName and CLS_STYLES[string.lower(clsName)] or nil
+        if not clsInfo then
+            return
+        end
+        local bounds = EngineCore.get2DBoardGridBounds()
+        if not bounds then
+            return
+        end
+        local overlay = EngineCore.ensureLiveReviewOverlay()
+        overlay.Enabled = true
+        local rect = squareRectOnBoard(bounds, overlay, toSq)
+        if not rect then
+            return
+        end
+
+        local holder = Instance.new("Frame")
+        holder.Name = "LiveReviewAnnotation"
+        holder.BackgroundTransparency = 1
+        holder.Size = UDim2.fromScale(1, 1)
+        holder.Active = false
+        holder.ZIndex = 12
+        holder.Parent = overlay
+        ReviewAnimator.liveContainer = holder
+
+        local tint = Instance.new("Frame")
+        tint.Name = "LiveSqTint"
+        tint.Position = UDim2.fromOffset(rect.left, rect.top)
+        tint.Size = UDim2.fromOffset(math.ceil(rect.sq), math.ceil(rect.sq))
+        tint.BackgroundColor3 = clsInfo.tint
+        tint.BackgroundTransparency = (clsName == "brilliant" or clsName == "great") and 0.62 or 0.72
+        tint.BorderSizePixel = 0
+        tint.Active = false
+        tint.ZIndex = 12
+        tint.Parent = holder
+
+        drawCornerBadge(holder, rect, clsInfo, 42, false)
+
+        if animateNew and (clsName == "great" or clsName == "brilliant") then
+            ReviewAnimator.playMoveClassificationAnim(clsName, fromSq, toSq)
+        end
+    end
+
+    EngineCore.ReviewAnimator = ReviewAnimator
+    EngineCore.playMoveClassificationAnim = function(classification, fromSquare, toSquare)
+        return ReviewAnimator.playMoveClassificationAnim(classification, fromSquare, toSquare)
+    end
+    GENV.playMoveClassificationAnim = EngineCore.playMoveClassificationAnim
+end
+
+do
+    local ReviewSystem = {
+        active = false,
+        reviewing = false,
+        sourceMode = "Auto",
+        sourceOrder = { "Auto", "Stockfish", "Lichess", "Local" },
+        gameId = nil,
+        startFen = nil,
+        moves = {},
+        sans = {},
+        fens = {},
+        legalCounts = {},
+        plies = {},
+        viewPly = 0,
+        myColor = 1,
+        latestGame = nil,
+        evalCache = {},
+        secondCache = {},
+        runToken = 0,
+        backendUsed = "Ready",
+        progressText = "Play a game on the 2D board, then press REVIEW GAME.",
+        onUiRefresh = nil,
+        liveEnabled = true,
+        liveToken = 0,
+        liveRunning = false,
+        liveGameId = nil,
+        liveStartFen = nil,
+        liveMoves = {},
+        liveSans = {},
+        liveFens = {},
+        liveLegal = {},
+        livePlies = {},
+        liveLastRec = nil,
+        liveStatusText = "Live Review: waiting for moves...",
+        playedLiveAnimKeys = {},
+        onLiveUiRefresh = nil,
+    }
+
+    local PIECE_VAL = { p = 1, n = 3, b = 3, r = 5, q = 9, k = 0 }
+    local STD_START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+    local function findHttpRequest()
+        for _, name in ipairs({ "request", "http_request" }) do
+            local fn = rawget(GENV, name) or rawget(_G, name)
+            if type(fn) == "function" then
+                return fn
+            end
+        end
+        local synTbl = rawget(GENV, "syn") or rawget(_G, "syn")
+        if type(synTbl) == "table" and type(synTbl.request) == "function" then
+            return synTbl.request
+        end
+        local httpTbl = rawget(GENV, "http") or rawget(_G, "http")
+        if type(httpTbl) == "table" and type(httpTbl.request) == "function" then
+            return httpTbl.request
+        end
+        return nil
+    end
+
+    function ReviewSystem.winPct(cp)
+        local clamped = math.clamp(tonumber(cp) or 0, -1000, 1000)
+        return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * clamped)) - 1)
+    end
+
+    function ReviewSystem.accuracyPct(drop)
+        return math.clamp(103.1668 * math.exp(-0.04354 * (tonumber(drop) or 0)) - 3.1669, 0, 100)
+    end
+
+    function ReviewSystem.sourceDisplayLabel(mode)
+        mode = mode or ReviewSystem.sourceMode
+        if mode == "Stockfish" then
+            return "STOCKFISH"
+        elseif mode == "Lichess" then
+            return "LICHESS"
+        elseif mode == "Local" then
+            return "LOCAL C6"
+        end
+        return "AUTO (SF/LI)"
+    end
+
+    function ReviewSystem.pieceAtFen(fen, sq)
+        if type(fen) ~= "string" or type(sq) ~= "string" or #sq < 2 then
+            return nil
+        end
+        local file = string.byte(string.lower(sq), 1) - 96
+        local rank = tonumber(string.sub(sq, 2, 2))
+        if not rank or file < 1 or file > 8 or rank < 1 or rank > 8 then
+            return nil
+        end
+        local placement = string.match(fen, "^(%S+)")
+        if not placement then return nil end
+        local r = 8
+        for row in string.gmatch(placement, "[^/]+") do
+            if r == rank then
+                local f = 1
+                for i = 1, #row do
+                    local ch = string.sub(row, i, i)
+                    local n = tonumber(ch)
+                    if n then
+                        f += n
+                    else
+                        if f == file then
+                            return string.lower(ch)
+                        end
+                        f += 1
+                    end
+                end
+                return nil
+            end
+            r -= 1
+        end
+        return nil
+    end
+
+    function ReviewSystem.apiDataToWhiteScore(d)
+        if not d then return 0 end
+        local mate = tonumber(d.mate)
+        if mate and mate ~= 0 then
+            local v = 30000 - math.abs(mate) * 100
+            return mate > 0 and v or -v
+        end
+        local cp = tonumber(d.centipawns)
+        if cp then
+            return cp
+        end
+        if type(d.eval) == "number" then
+            return math.floor(d.eval * 100 + 0.5)
+        end
+        return 0
+    end
+
+    function ReviewSystem.scoreToHubScore(whiteCp)
+        if math.abs(whiteCp) >= 29000 then
+            local movesToMate = math.max(1, math.floor((30000 - math.abs(whiteCp)) / 100 + 0.5))
+            local plies = math.max(1, movesToMate * 2 - 1)
+            return (whiteCp >= 0 and 1 or -1) * (MATE_SCORE - plies)
+        end
+        return whiteCp
+    end
+
+    function ReviewSystem.formatWhiteEval(whiteCp)
+        if math.abs(whiteCp) >= 29000 then
+            local m = math.max(1, math.floor((30000 - math.abs(whiteCp)) / 100 + 0.5))
+            return (whiteCp >= 0 and "+#" or "-#") .. tostring(m)
+        end
+        return string.format("%+.2f", (whiteCp or 0) / 100)
+    end
+
+    local function normalizeApiResponse(fen, data)
+        if type(data) ~= "table" then return nil end
+        local bestUci = data.move or data.lan or (type(data.from) == "string" and type(data.to) == "string" and (data.from .. data.to .. (data.promotion or "")))
+        if type(bestUci) ~= "string" or #bestUci < 4 then
+            return nil
+        end
+        local d = {
+            move = string.lower(bestUci),
+            san = data.san,
+            depth = tonumber(data.depth) or 12,
+            source = "Stockfish API",
+            pv = data.continuationArr or data.pv,
+        }
+        if data.mate ~= nil and tonumber(data.mate) and tonumber(data.mate) ~= 0 then
+            d.mate = tonumber(data.mate)
+        elseif type(data.centipawns) == "number" or tonumber(data.centipawns) then
+            d.centipawns = tonumber(data.centipawns)
+        elseif type(data.eval) == "number" then
+            d.centipawns = math.floor(data.eval * 100 + 0.5)
+        else
+            d.centipawns = 0
+        end
+        return d
+    end
+
+    function ReviewSystem.queryLichessApi(fen)
+        local reqFn = findHttpRequest()
+        if not reqFn then
+            return nil, "no_http"
+        end
+        local url = "https://lichess.org/api/cloud-eval?fen=" .. HttpService:UrlEncode(fen) .. "&multiPv=3"
+        local ok, resp = pcall(reqFn, { Url = url, Method = "GET" })
+        if ok and type(resp) == "table" and tonumber(resp.StatusCode) == 200 and type(resp.Body) == "string" then
+            local okJson, parsed = pcall(function()
+                return HttpService:JSONDecode(resp.Body)
+            end)
+            if okJson and type(parsed) == "table" and type(parsed.pvs) == "table" and #parsed.pvs >= 1 then
+                local pv1 = parsed.pvs[1]
+                local moves1 = type(pv1.moves) == "string" and string.split(pv1.moves, " ") or {}
+                local bestMove = moves1[1]
+                if type(bestMove) == "string" and #bestMove >= 4 then
+                    local out = {
+                        move = string.lower(bestMove),
+                        depth = tonumber(parsed.depth) or 20,
+                        source = "Lichess Cloud",
+                        pv = moves1,
+                    }
+                    if pv1.mate ~= nil and tonumber(pv1.mate) and tonumber(pv1.mate) ~= 0 then
+                        out.mate = tonumber(pv1.mate)
+                    elseif tonumber(pv1.cp) then
+                        out.centipawns = tonumber(pv1.cp)
+                    else
+                        out.centipawns = 0
+                    end
+                    local pv2 = parsed.pvs[2]
+                    if type(pv2) == "table" and ReviewSystem.secondCache[fen] == nil then
+                        local d2 = {}
+                        if pv2.mate ~= nil and tonumber(pv2.mate) and tonumber(pv2.mate) ~= 0 then
+                            d2.mate = tonumber(pv2.mate)
+                        elseif tonumber(pv2.cp) then
+                            d2.centipawns = tonumber(pv2.cp)
+                        end
+                        ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(d2)
+                    end
+                    return out, "Lichess Cloud"
+                end
+            end
+        end
+        return nil, "lichess_unavailable"
+    end
+
+    function ReviewSystem.queryStockfishApi(fen, searchmoves)
+        local reqFn = findHttpRequest()
+        if not reqFn then
+            return nil, "no_http"
+        end
+        local payload = { fen = fen, depth = 12, variants = searchmoves and 1 or 3 }
+        if searchmoves and searchmoves ~= "" then
+            payload.searchmoves = searchmoves
+        end
+        local ok, resp = pcall(reqFn, {
+            Url = "https://chess-api.com/v1",
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode(payload),
+        })
+        if ok and type(resp) == "table" and tonumber(resp.StatusCode) == 200 and type(resp.Body) == "string" then
+            local okJson, parsed = pcall(function()
+                return HttpService:JSONDecode(resp.Body)
+            end)
+            if okJson and type(parsed) == "table" then
+                local primary = normalizeApiResponse(fen, parsed)
+                if primary then
+                    if type(parsed.variants) == "table" and #parsed.variants >= 2 then
+                        local v2 = normalizeApiResponse(fen, parsed.variants[2])
+                        if v2 then
+                            ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(v2)
+                        end
+                    end
+                    return primary, "Stockfish API"
+                end
+            end
+        end
+
+        if not searchmoves or searchmoves == "" then
+            local url = "https://stockfish.online/api/s/v2.php?fen=" .. HttpService:UrlEncode(fen) .. "&depth=12"
+            local ok2, resp2 = pcall(reqFn, { Url = url, Method = "GET" })
+            if ok2 and type(resp2) == "table" and tonumber(resp2.StatusCode) == 200 and type(resp2.Body) == "string" then
+                local okJ2, p2 = pcall(function()
+                    return HttpService:JSONDecode(resp2.Body)
+                end)
+                if okJ2 and type(p2) == "table" and p2.success then
+                    local bestMove = type(p2.bestmove) == "string" and string.match(p2.bestmove, "bestmove%s+(%S+)") or nil
+                    if bestMove then
+                        local out = {
+                            move = string.lower(bestMove),
+                            depth = 12,
+                            source = "Stockfish Online API",
+                        }
+                        if p2.mate ~= nil and tonumber(p2.mate) then
+                            out.mate = tonumber(p2.mate)
+                        elseif tonumber(p2.evaluation) then
+                            out.centipawns = math.floor(tonumber(p2.evaluation) * 100 + 0.5)
+                        else
+                            out.centipawns = 0
+                        end
+                        return out, "Stockfish Online API"
+                    end
+                end
+            end
+        end
+
+        return nil, "api_unavailable"
+    end
+
+    function ReviewSystem.queryLocalEngine(fen, searchmoves)
+        local only = nil
+        if searchmoves and searchmoves ~= "" then
+            only = {}
+            for u in string.gmatch(searchmoves, "%S+") do
+                only[string.lower(u)] = true
+            end
+        end
+        local waited = os.clock()
+        while Claude1.isRunning() do
+            if not HUB.alive() or os.clock() - waited > 6.0 then
+                return nil
+            end
+            task.wait(0.05)
+        end
+        local res = Claude1.search({
+            fen = fen,
+            timeLimit = 0.42,
+            softLimit = 0.24,
+            minDepth = 4,
+            maxDepth = 16,
+            multiPV = only and 1 or 3,
+            style = "Normal",
+            useBook = false,
+            qchecks = true,
+            singular = true,
+            yield = task.wait,
+            yieldEvery = 0.032,
+            yieldMin = 0.008,
+            yieldMax = 0.022,
+            onlyMoves = only,
+            cancel = function() return not HUB.alive() end,
+        })
+        local whiteToMove = string.match(fen, "^%S+ (%a)") == "w"
+        local function lineToApi(line, depthVal)
+            local out = {
+                move = string.lower(line.uci),
+                depth = depthVal or line.depth or 0,
+                pv = line.pv,
+                source = "Claude 6.0 Local",
+            }
+            if math.abs(line.score) > 29700 then
+                local n = math.max(1, math.ceil((30000 - math.abs(line.score)) / 2))
+                local m = (line.score > 0) and n or -n
+                out.mate = whiteToMove and m or -m
+            else
+                out.centipawns = whiteToMove and line.score or -line.score
+            end
+            return out
+        end
+        if res and res.lines and #res.lines > 0 then
+            local primary = lineToApi(res.lines[1], res.depth)
+            if not only and #res.lines >= 2 and ReviewSystem.secondCache[fen] == nil then
+                ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(lineToApi(res.lines[2], res.depth))
+            end
+            return primary, "Claude 6.0 Local"
+        end
+        return nil
+    end
+
+    function ReviewSystem.evalPosition(fen)
+        if ReviewSystem.evalCache[fen] then
+            return ReviewSystem.evalCache[fen]
+        end
+        local mode = ReviewSystem.sourceMode or "Auto"
+        local d, src
+        if mode == "Auto" then
+            d, src = ReviewSystem.queryStockfishApi(fen, nil)
+            if not d then
+                d, src = ReviewSystem.queryLichessApi(fen)
+            end
+        elseif mode == "Stockfish" then
+            d, src = ReviewSystem.queryStockfishApi(fen, nil)
+        elseif mode == "Lichess" then
+            d, src = ReviewSystem.queryLichessApi(fen)
+            if not d then
+                d, src = ReviewSystem.queryStockfishApi(fen, nil)
+            end
+        end
+        if not d then
+            d, src = ReviewSystem.queryLocalEngine(fen, nil)
+        end
+        if d then
+            d.source = src or d.source
+            ReviewSystem.evalCache[fen] = d
+            ReviewSystem.backendUsed = d.source or "Ready"
+        end
+        return d
+    end
+
+    function ReviewSystem.secondBestEval(fenBefore, bestUci)
+        if ReviewSystem.secondCache[fenBefore] ~= nil then
+            return ReviewSystem.secondCache[fenBefore] or nil
+        end
+        local mode = ReviewSystem.sourceMode or "Auto"
+        if mode == "Lichess" or mode == "Auto" then
+            ReviewSystem.queryLichessApi(fenBefore)
+            if ReviewSystem.secondCache[fenBefore] ~= nil then
+                return ReviewSystem.secondCache[fenBefore] or nil
+            end
+        end
+
+        local legalMoves = EngineCore.legalMovesForFen(fenBefore)
+        local rest = {}
+        local bestLow = string.lower(bestUci or "")
+        for _, mv in ipairs(legalMoves) do
+            local u = string.lower(moveToCoordinates(mv))
+            if u ~= bestLow then
+                table.insert(rest, u)
+            end
+        end
+        if #rest == 0 then
+            ReviewSystem.secondCache[fenBefore] = false
+            return nil
+        end
+        local searchmoves = table.concat(rest, " ")
+        local d
+        if mode == "Auto" or mode == "Stockfish" or mode == "Lichess" then
+            d = ReviewSystem.queryStockfishApi(fenBefore, searchmoves)
+        end
+        if not d then
+            d = ReviewSystem.queryLocalEngine(fenBefore, searchmoves)
+        end
+        if not d then
+            ReviewSystem.secondCache[fenBefore] = false
+            return nil
+        end
+        local sc = ReviewSystem.apiDataToWhiteScore(d)
+        ReviewSystem.secondCache[fenBefore] = sc
+        return sc
+    end
+
+    function ReviewSystem.isTacticalSacrifice(uci, fenBefore, fenAfter, replyUci)
+        if type(uci) ~= "string" or #uci < 4 then
+            return false
+        end
+        local fromSq = string.sub(uci, 1, 2)
+        local toSq = string.sub(uci, 3, 4)
+        local movedPiece = ReviewSystem.pieceAtFen(fenBefore, fromSq)
+        local mvVal = movedPiece and PIECE_VAL[movedPiece] or 0
+        if mvVal < 3 then
+            return false
+        end
+        local takenPiece = ReviewSystem.pieceAtFen(fenBefore, toSq)
+        local capVal = takenPiece and PIECE_VAL[takenPiece] or 0
+        if capVal >= mvVal then
+            return false
+        end
+        if replyUci and string.sub(string.lower(replyUci), 3, 4) == toSq and (mvVal - capVal) >= 2 then
+            return true
+        end
+        local boardAfter, metaAfter = EngineCore.fenToBoardState(fenAfter)
+        if boardAfter and metaAfter then
+            local moverColor = opposite(metaAfter.turn)
+            local tf, tr = squareCoordinates(toSq)
+            if tf and tr and isSquareAttacked(boardAfter, tf, tr, metaAfter.turn) then
+                if not isSquareAttacked(boardAfter, tf, tr, moverColor) and (mvVal - capVal) >= 2 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    function ReviewSystem.classifyPly(ply, uci, fenBefore, fenAfter, legalBefore, legalAfter, prevRec, san)
+        local mover = (ply % 2 == 1) and 1 or -1
+        local rec = {
+            ply = ply,
+            uci = string.lower(uci),
+            san = san or uci,
+            mover = mover,
+            drop = 0,
+            cls = "good",
+            evalAfter = 0,
+            evalBefore = 0,
+            bestUci = nil,
+            pv = nil,
+            source = ReviewSystem.backendUsed,
+        }
+
+        if legalBefore <= 1 then
+            local d1 = legalAfter > 0 and ReviewSystem.evalPosition(fenAfter) or nil
+            rec.evalAfter = d1 and ReviewSystem.apiDataToWhiteScore(d1) or (prevRec and prevRec.evalAfter or 0)
+            rec.cls = "forced"
+            return rec
+        end
+
+        local d0 = ReviewSystem.evalPosition(fenBefore)
+        if not d0 then
+            return nil
+        end
+        local s0 = ReviewSystem.apiDataToWhiteScore(d0)
+        rec.evalBefore = s0
+        rec.bestUci = string.lower(d0.move or "")
+        rec.pv = d0.pv
+        rec.source = d0.source or ReviewSystem.backendUsed
+
+        if legalAfter == 0 then
+            local boardAfter = EngineCore.fenToBoardState(fenAfter)
+            local oppColor = mover == 1 and "black" or "white"
+            if boardAfter and isKingInCheck(boardAfter, oppColor) then
+                rec.evalAfter = mover == 1 and 29900 or -29900
+                rec.cls = "best"
+            else
+                rec.evalAfter = 0
+                rec.cls = "good"
+            end
+            return rec
+        end
+
+        local d1 = ReviewSystem.evalPosition(fenAfter)
+        if not d1 then
+            return nil
+        end
+        local s1 = ReviewSystem.apiDataToWhiteScore(d1)
+        rec.evalAfter = s1
+
+        local before = ReviewSystem.winPct(mover == 1 and s0 or -s0)
+        local after = ReviewSystem.winPct(mover == 1 and s1 or -s1)
+        local drop = math.max(0, before - after)
+        local best = string.lower(d0.move or "")
+        local isBest = (rec.uci == best) or drop <= 0.35
+
+        rec.drop = drop
+        rec.winBefore = before
+        rec.winAfter = after
+
+        if drop < 2.2 and before < 85 and after >= 42 and ReviewSystem.isTacticalSacrifice(rec.uci, fenBefore, fenAfter, d1.move) then
+            rec.cls = "brilliant"
+        elseif isBest then
+            rec.cls = "best"
+            if (rec.uci == best or drop <= 0.5) and before < 92 and legalBefore > 2 then
+                local secondScore = ReviewSystem.secondBestEval(fenBefore, best)
+                if secondScore then
+                    local secondWin = ReviewSystem.winPct(mover == 1 and secondScore or -secondScore)
+                    if (before - secondWin) >= 15 then
+                        rec.cls = "great"
+                    end
+                end
+            end
+        elseif ply <= 8 and drop <= 1.2 and not Claude1.isRunning() and Claude1.openingName(fenAfter) then
+            rec.cls = "book"
+        elseif drop < 2.0 then
+            rec.cls = "excellent"
+        elseif drop < 10.0 then
+            rec.cls = "good"
+        elseif drop < 20.0 then
+            rec.cls = "inaccuracy"
+        elseif drop < 30.0 then
+            rec.cls = "mistake"
+        else
+            rec.cls = "blunder"
+        end
+
+        if (rec.cls == "inaccuracy" or rec.cls == "mistake") and before >= 60 and prevRec
+            and (prevRec.cls == "mistake" or prevRec.cls == "blunder") then
+            rec.cls = "miss"
+        end
+
+        return rec
+    end
+
+    function ReviewSystem.captureGameSnapshot(session)
+        if not session or type(session.ucis) ~= "table" or #session.ucis == 0 then
+            return
+        end
+        local copiedUcis = {}
+        for i, u in ipairs(session.ucis) do
+            copiedUcis[i] = u
+        end
+        local copiedSans = {}
+        if type(session.sans) == "table" then
+            for i, s in ipairs(session.sans) do
+                copiedSans[i] = s
+            end
+        end
+        ReviewSystem.latestGame = {
+            id = session.id,
+            kind = session.kind or "chessclub",
+            startFen = (type(session.startFen) == "string" and session.startFen ~= "") and session.startFen or STD_START_FEN,
+            ucis = copiedUcis,
+            sans = copiedSans,
+            myColor = session.myColor or 1,
+            over = session.over == true,
+        }
+    end
+
+    function ReviewSystem.resolveTargetGame(selectedSide)
+        local session = BoardTracker.getSessionData(selectedSide)
+        if session and type(session.ucis) == "table" and #session.ucis > 0 then
+            ReviewSystem.captureGameSnapshot(session)
+            return ReviewSystem.latestGame
+        end
+        if ReviewSystem.latestGame and #ReviewSystem.latestGame.ucis > 0 then
+            return ReviewSystem.latestGame
+        end
+        return nil
+    end
+
+    function ReviewSystem.buildPositions(startFen, ucis, cachedSans)
+        local fen = (type(startFen) == "string" and startFen ~= "") and startFen or STD_START_FEN
+        local legal0 = EngineCore.legalMovesForFen(fen)
+        if not legal0 then
+            return nil, nil, nil
+        end
+        local fens = { fen }
+        local legal = { #legal0 }
+        local sans = {}
+
+        for i, rawUci in ipairs(ucis) do
+            local nextFen, sanStr = EngineCore.applyUciToFenAndSan(fen, rawUci)
+            if not nextFen then
+                nextFen = Claude1.applyMove(fen, rawUci)
+                sanStr = rawUci
+            end
+            if not nextFen then
+                break
+            end
+            local chosenSan = (cachedSans and cachedSans[i]) or sanStr or rawUci
+            table.insert(sans, chosenSan)
+            fen = nextFen
+            table.insert(fens, fen)
+            local legalN = EngineCore.legalMovesForFen(fen)
+            table.insert(legal, #legalN)
+        end
+        return fens, legal, sans
+    end
+
+    function ReviewSystem.summarise()
+        local my = ReviewSystem.myColor or 1
+        local acc = { [1] = { sum = 0, n = 0 }, [-1] = { sum = 0, n = 0 } }
+        local countsAll = {}
+        local countsMine = {}
+        for _, rec in ipairs(ReviewSystem.plies) do
+            if rec.cls ~= "forced" then
+                local a = acc[rec.mover]
+                a.sum += ReviewSystem.accuracyPct(rec.drop)
+                a.n += 1
+            end
+            countsAll[rec.cls] = (countsAll[rec.cls] or 0) + 1
+            if rec.mover == my then
+                countsMine[rec.cls] = (countsMine[rec.cls] or 0) + 1
+            end
+        end
+        return {
+            whiteAcc = acc[1].n > 0 and (acc[1].sum / acc[1].n) or nil,
+            blackAcc = acc[-1].n > 0 and (acc[-1].sum / acc[-1].n) or nil,
+            countsAll = countsAll,
+            countsMine = countsMine,
+        }
+    end
+
+    function ReviewSystem.clearLiveVisuals(resetState)
+        ReviewSystem.liveToken += 1
+        ReviewSystem.liveRunning = false
+        if resetState ~= false then
+            ReviewSystem.liveGameId = nil
+            ReviewSystem.liveMoves = {}
+            ReviewSystem.liveSans = {}
+            ReviewSystem.liveFens = {}
+            ReviewSystem.liveLegal = {}
+            ReviewSystem.livePlies = {}
+            ReviewSystem.liveLastRec = nil
+            ReviewSystem.liveStatusText = "Live Review: waiting for moves..."
+        end
+        if EngineCore.ReviewAnimator then
+            EngineCore.ReviewAnimator.clearLiveVisuals()
+        end
+        if type(ReviewSystem.onLiveUiRefresh) == "function" then
+            ReviewSystem.onLiveUiRefresh()
+        end
+    end
+
+    function ReviewSystem.renderCurrentLiveAnnotation(animateNew)
+        if not ReviewSystem.liveEnabled or ReviewSystem.active then
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+            return
+        end
+        local session = BoardTracker.getSessionData(nil)
+        local ply = #ReviewSystem.liveMoves
+        local rec = ply >= 1 and ReviewSystem.livePlies[ply] or ReviewSystem.liveLastRec
+        if not session or not rec then
+            return
+        end
+        local rawUci = rec.uci or ReviewSystem.liveMoves[ply]
+        if type(rawUci) ~= "string" or #rawUci < 4 then
+            return
+        end
+        local norm = EngineCore.normalizeCastlingUci(nil, (ply % 2 == 1) and "white" or "black", rawUci)
+        local fromSq = string.sub(norm, 1, 2)
+        local toSq = string.sub(norm, 3, 4)
+        local animKey = tostring(ReviewSystem.liveGameId or "live") .. ":" .. tostring(ply)
+        local shouldAnimate = false
+        if animateNew and (rec.cls == "great" or rec.cls == "brilliant") and not ReviewSystem.playedLiveAnimKeys[animKey] then
+            ReviewSystem.playedLiveAnimKeys[animKey] = true
+            shouldAnimate = true
+        end
+        EngineCore.ReviewAnimator.renderLiveAnnotation(fromSq, toSq, rec.cls, shouldAnimate)
+    end
+
+    function ReviewSystem.onLiveSessionTick(session)
+        if not ReviewSystem.liveEnabled or ReviewSystem.active or ReviewSystem.reviewing then
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+            return
+        end
+        if not session or type(session.ucis) ~= "table" or #session.ucis == 0 then
+            if ReviewSystem.liveGameId ~= nil then
+                ReviewSystem.clearLiveVisuals(true)
+            end
+            return
+        end
+
+        local ucis = session.ucis
+        local total = #ucis
+        local sid = session.id or "chessclub"
+        if sid ~= ReviewSystem.liveGameId or total < #ReviewSystem.liveMoves then
+            ReviewSystem.liveToken += 1
+            ReviewSystem.liveRunning = false
+            ReviewSystem.liveGameId = sid
+            ReviewSystem.liveStartFen = (type(session.startFen) == "string" and session.startFen ~= "") and session.startFen or STD_START_FEN
+            ReviewSystem.liveMoves = {}
+            ReviewSystem.liveSans = {}
+            ReviewSystem.liveFens = {}
+            ReviewSystem.liveLegal = {}
+            ReviewSystem.livePlies = {}
+            ReviewSystem.liveLastRec = nil
+            ReviewSystem.playedLiveAnimKeys = {}
+            if EngineCore.ReviewAnimator then
+                EngineCore.ReviewAnimator.clearLiveVisuals()
+            end
+        end
+
+        if total == #ReviewSystem.liveMoves and ReviewSystem.livePlies[total] then
+            return
+        end
+        if ReviewSystem.liveRunning then
+            return
+        end
+
+        ReviewSystem.liveRunning = true
+        local token = ReviewSystem.liveToken
+        local targetUcis = {}
+        for i = 1, total do
+            targetUcis[i] = string.lower(ucis[i])
+        end
+        local cachedSans = session.sans
+
+        task.spawn(function()
+            local fens, legal, sans = ReviewSystem.buildPositions(ReviewSystem.liveStartFen, targetUcis, cachedSans)
+            if not HUB.alive() or token ~= ReviewSystem.liveToken or not fens or #fens < 2 then
+                if token == ReviewSystem.liveToken then
+                    ReviewSystem.liveRunning = false
+                end
+                return
+            end
+
+            ReviewSystem.liveMoves = targetUcis
+            ReviewSystem.liveFens = fens
+            ReviewSystem.liveLegal = legal
+            ReviewSystem.liveSans = sans
+
+            local startPly = math.max(1, #targetUcis - 1)
+            for p = 1, #targetUcis do
+                if not ReviewSystem.livePlies[p] then
+                    if p < startPly then
+                        startPly = p
+                    end
+                    break
+                end
+            end
+            for ply = startPly, #targetUcis do
+                if not HUB.alive() or token ~= ReviewSystem.liveToken or not ReviewSystem.liveEnabled or ReviewSystem.active then
+                    break
+                end
+                if not ReviewSystem.livePlies[ply] then
+                    ReviewSystem.liveStatusText = string.format("Live rating ply %d (%s)...", ply, ReviewSystem.sourceDisplayLabel())
+                    if type(ReviewSystem.onLiveUiRefresh) == "function" then
+                        ReviewSystem.onLiveUiRefresh()
+                    end
+                    local rec = ReviewSystem.classifyPly(
+                        ply,
+                        targetUcis[ply],
+                        fens[ply],
+                        fens[ply + 1],
+                        legal[ply] or 20,
+                        legal[ply + 1] or 20,
+                        ReviewSystem.livePlies[ply - 1],
+                        sans[ply]
+                    )
+                    if not HUB.alive() or token ~= ReviewSystem.liveToken or not ReviewSystem.liveEnabled or ReviewSystem.active then
+                        break
+                    end
+                    if rec then
+                        ReviewSystem.livePlies[ply] = rec
+                        if ply == #targetUcis then
+                            ReviewSystem.liveLastRec = rec
+                            local sty = EngineCore.ReviewAnimator.CLS_STYLES[rec.cls]
+                            ReviewSystem.liveStatusText = string.format(
+                                "Last: %s [%s] • %s • %s",
+                                tostring(rec.san or rec.uci),
+                                sty and sty.short or rec.cls,
+                                ReviewSystem.formatWhiteEval(rec.evalAfter or 0),
+                                tostring(rec.source or ReviewSystem.backendUsed)
+                            )
+                            if EngineCore.DockedEvalBar then
+                                EngineCore.DockedEvalBar.update(ReviewSystem.scoreToHubScore(rec.evalAfter or 0))
+                            end
+                            ReviewSystem.renderCurrentLiveAnnotation(true)
+                            if type(ReviewSystem.onLiveUiRefresh) == "function" then
+                                ReviewSystem.onLiveUiRefresh()
+                            end
+                        end
+                    end
+                end
+                task.wait(0.02)
+            end
+
+            if token == ReviewSystem.liveToken then
+                ReviewSystem.liveRunning = false
+            end
+        end)
+    end
+
+    function ReviewSystem.syncBoardForCurrentPly()
+        if not ReviewSystem.active or not EngineCore.windowFocused then
+            return
+        end
+        local ply = math.clamp(ReviewSystem.viewPly or 0, 0, #ReviewSystem.moves)
+        local fen = ReviewSystem.fens[ply + 1]
+        if not fen then
+            return
+        end
+        local rec = ply >= 1 and ReviewSystem.plies[ply] or nil
+        local rawUci = (rec and rec.uci) or ReviewSystem.moves[ply]
+        local fromSq, toSq = nil, nil
+        if type(rawUci) == "string" and #rawUci >= 4 then
+            local bBefore = ReviewSystem.fens[ply] and EngineCore.fenToBoardState(ReviewSystem.fens[ply]) or nil
+            local sideColor = (ply % 2 == 1) and "white" or "black"
+            local norm = EngineCore.normalizeCastlingUci(bBefore, sideColor, rawUci)
+            fromSq = string.sub(norm, 1, 2)
+            toSq = string.sub(norm, 3, 4)
+        end
+
+        local liveSession = BoardTracker.getSessionData(nil)
+        local livePly = (liveSession and type(liveSession.ucis) == "table") and #liveSession.ucis or -1
+        local liveMatchesPly = liveSession ~= nil
+            and liveSession.id == ReviewSystem.gameId
+            and ply == livePly
+
+        local evalWhite = (ply == 0 and 0)
+            or (rec and rec.evalAfter)
+            or (ReviewSystem.plies[ply - 1] and ReviewSystem.plies[ply - 1].evalAfter)
+            or 0
+        if EngineCore.DockedEvalBar then
+            EngineCore.DockedEvalBar.update(ReviewSystem.scoreToHubScore(evalWhite))
+        end
+
+        EngineCore.ReviewAnimator.renderReviewState(fen, fromSq, toSq, rec, not liveMatchesPly)
+    end
+
+    function ReviewSystem.stepToPly(targetPly)
+        local total = #ReviewSystem.moves
+        ReviewSystem.viewPly = math.clamp(tonumber(targetPly) or 0, 0, total)
+        ReviewSystem.syncBoardForCurrentPly()
+        if type(ReviewSystem.onUiRefresh) == "function" then
+            ReviewSystem.onUiRefresh()
+        end
+    end
+
+    function ReviewSystem.stopReview()
+        ReviewSystem.runToken += 1
+        ReviewSystem.reviewing = false
+        if type(ReviewSystem.onUiRefresh) == "function" then
+            ReviewSystem.onUiRefresh()
+        end
+    end
+
+    function ReviewSystem.startReview(selectedSide)
+        local gameData = ReviewSystem.resolveTargetGame(selectedSide)
+        if not gameData or not gameData.ucis or #gameData.ucis == 0 then
+            ReviewSystem.progressText = "No completed or active game moves recorded yet."
+            if type(ReviewSystem.onUiRefresh) == "function" then
+                ReviewSystem.onUiRefresh()
+            end
+            return false
+        end
+
+        ReviewSystem.runToken += 1
+        local token = ReviewSystem.runToken
+        ReviewSystem.reviewing = true
+        ReviewSystem.active = true
+        ReviewSystem.gameId = gameData.id
+        ReviewSystem.startFen = gameData.startFen
+        ReviewSystem.myColor = gameData.myColor or 1
+
+        local fens, legal, sans = ReviewSystem.buildPositions(gameData.startFen, gameData.ucis, gameData.sans)
+        if not fens or #fens < 2 then
+            ReviewSystem.reviewing = false
+            ReviewSystem.progressText = "Failed to reconstruct move positions for review."
+            if type(ReviewSystem.onUiRefresh) == "function" then
+                ReviewSystem.onUiRefresh()
+            end
+            return false
+        end
+
+        ReviewSystem.moves = {}
+        for i = 1, #sans do
+            ReviewSystem.moves[i] = string.lower(gameData.ucis[i])
+        end
+        ReviewSystem.fens = fens
+        ReviewSystem.legalCounts = legal
+        ReviewSystem.sans = sans
+        ReviewSystem.plies = {}
+        ReviewSystem.viewPly = #ReviewSystem.moves
+        ReviewSystem.progressText = string.format("Reviewing 0/%d (%s)...", #ReviewSystem.moves, ReviewSystem.sourceDisplayLabel())
+
+        if type(ReviewSystem.onUiRefresh) == "function" then
+            ReviewSystem.onUiRefresh()
+        end
+        ReviewSystem.syncBoardForCurrentPly()
+
+        task.spawn(function()
+            local total = #ReviewSystem.moves
+            for ply = 1, total do
+                if not HUB.alive() or token ~= ReviewSystem.runToken then
+                    return
+                end
+                local rec = ReviewSystem.classifyPly(
+                    ply,
+                    ReviewSystem.moves[ply],
+                    ReviewSystem.fens[ply],
+                    ReviewSystem.fens[ply + 1],
+                    ReviewSystem.legalCounts[ply] or 20,
+                    ReviewSystem.legalCounts[ply + 1] or 20,
+                    ReviewSystem.plies[ply - 1],
+                    ReviewSystem.sans[ply]
+                )
+                if not HUB.alive() or token ~= ReviewSystem.runToken then
+                    return
+                end
+                if rec then
+                    ReviewSystem.plies[ply] = rec
+                    ReviewSystem.progressText = string.format(
+                        "Reviewed %d/%d • %s",
+                        ply, total, tostring(rec.source or ReviewSystem.backendUsed)
+                    )
+                    if ReviewSystem.viewPly == ply then
+                        ReviewSystem.syncBoardForCurrentPly()
+                    end
+                    if type(ReviewSystem.onUiRefresh) == "function" then
+                        ReviewSystem.onUiRefresh()
+                    end
+                end
+                task.wait(0.02)
+            end
+            if HUB.alive() and token == ReviewSystem.runToken then
+                ReviewSystem.reviewing = false
+                ReviewSystem.progressText = string.format(
+                    "Review complete (%d moves • %s)",
+                    total, ReviewSystem.backendUsed
+                )
+                if type(ReviewSystem.onUiRefresh) == "function" then
+                    ReviewSystem.onUiRefresh()
+                end
+            end
+        end)
+        return true
+    end
+
+    EngineCore.ReviewSystem = ReviewSystem
+end
+
+BoardTracker.onArchiveGame = function(gameObj)
+    if EngineCore.ReviewSystem then
+        EngineCore.ReviewSystem.captureGameSnapshot(gameObj)
+    end
+end
+
 -- Must exist before helper methods are assigned below.
 local MobileSupport = {
-    BASE_MENU_WIDTH = 500,
-    BASE_MENU_HEIGHT = 560,
-    COLLAPSED_MENU_HEIGHT = 62,
+    BASE_MENU_WIDTH = 520,
+    BASE_MENU_HEIGHT = 600,
+    COLLAPSED_MENU_HEIGHT = 64,
     BASE_MENU_SCALE = 0.92,
     menuTargetScale = 0.92,
-    expandedFrameHeight = 560,
+    expandedFrameHeight = 600,
     responsiveViewportConnection = nil,
 }
 
@@ -10098,436 +12640,555 @@ panel.BorderSizePixel = 0 panel.Parent = parent addCorner(panel, 13)
 addStroke(panel, Color3.fromRGB(113, 124, 164), 0.78, 1) return panel
 end
 
-local screenGui = Instance.new("ScreenGui") screenGui.Name = GUI_NAME
-screenGui:SetAttribute("Build", "CLAUDE5_1_GEMINI_CHESSCLUB")
-screenGui.ResetOnSpawn = false screenGui.IgnoreGuiInset = false
-screenGui.DisplayOrder = 1500 screenGui.ZIndexBehavior =
-Enum.ZIndexBehavior.Sibling screenGui.Parent = PlayerGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = GUI_NAME
+screenGui:SetAttribute("Build", "CLAUDE6_GEMINI_CHESSCLUB")
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = false
+screenGui.DisplayOrder = 1500
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = PlayerGui
 
-local mainFrame = Instance.new("Frame") mainFrame.Name = "Hub"
-mainFrame.Size = UDim2.fromOffset(500, 560) mainFrame.Position =
-UDim2.fromOffset(35, 75) mainFrame.BackgroundColor3 = THEME.background
-mainFrame.BorderSizePixel = 0 mainFrame.ClipsDescendants = true
-mainFrame.Visible = false mainFrame.Parent = screenGui
-addCorner(mainFrame, 18) addStroke(mainFrame, Color3.fromRGB(120, 126,
-171), 0.47, 1)
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "Hub"
+mainFrame.Size = UDim2.fromOffset(520, 600)
+mainFrame.Position = UDim2.fromOffset(35, 75)
+mainFrame.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
+mainFrame.BackgroundTransparency = 0.04
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Active = true
+mainFrame.Visible = false
+mainFrame.Parent = screenGui
+addCorner(mainFrame, 18)
+addStroke(mainFrame, Color3.fromRGB(110, 140, 215), 0.42, 1.2)
 
-local menuScale = Instance.new("UIScale") menuScale.Scale = 0.92
+local menuScale = Instance.new("UIScale")
+menuScale.Scale = 0.92
 menuScale.Parent = mainFrame
 
-local header = Instance.new("Frame") header.Name = "DragHeader"
-header.Size = UDim2.new(1, 0, 0, 62) header.BackgroundColor3 =
-THEME.header header.BorderSizePixel = 0 header.Active = true
-header.Parent = mainFrame  
+local header = Instance.new("Frame")
+header.Name = "DragHeader"
+header.Size = UDim2.new(1, 0, 0, 64)
+header.BackgroundColor3 = THEME.header
+header.BorderSizePixel = 0
+header.Active = true
+header.Parent = mainFrame
 
 MobileSupport.headerGradient = Instance.new("UIGradient")
 MobileSupport.headerGradient.Color = ColorSequence.new({
-ColorSequenceKeypoint.new(0, Color3.fromRGB(78, 46, 36)),
-ColorSequenceKeypoint.new(0.55, Color3.fromRGB(38, 31, 36)),
-ColorSequenceKeypoint.new(1, Color3.fromRGB(24, 22, 28)), })
-MobileSupport.headerGradient.Rotation = 8
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(36, 42, 68)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(26, 26, 36)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 20, 28)),
+})
+MobileSupport.headerGradient.Rotation = 10
 MobileSupport.headerGradient.Parent = header
 
-MobileSupport.titleLabel = createLabel( header, "Title", "Claude <font color=\"#D97757\">5.1</font> <font size=\"11\" color=\"#7AA2F7\">Gemini Edition</font>", UDim2.fromOffset(18, 0), UDim2.new(1, -116, 1, 0), 21,
-THEME.text, Enum.Font.GothamBold ) MobileSupport.titleLabel.ZIndex = 3 MobileSupport.titleLabel.RichText = true
+MobileSupport.titleLabel = createLabel(
+    header, "Title", "Claude <font color=\"#D97757\">6</font>  <font size=\"11\" color=\"#7AA2F7\">GEMINI EDITION</font>",
+    UDim2.fromOffset(18, 6), UDim2.new(1, -118, 0, 26), 21, THEME.text, Enum.Font.GothamBold
+)
+MobileSupport.titleLabel.ZIndex = 3
+MobileSupport.titleLabel.RichText = true
 
-local minimizeButton = createButton( header, "Minimize", "—",
-UDim2.new(1, -82, 0, 15), UDim2.fromOffset(28, 28), THEME.surface3 )
-minimizeButton.TextSize = 17 minimizeButton.ZIndex = 4
+do
+    local headerLine = Instance.new("Frame")
+    headerLine.Name = "AccentLine"
+    headerLine.Position = UDim2.new(0, 0, 1, -1)
+    headerLine.Size = UDim2.new(1, 0, 0, 1)
+    headerLine.BackgroundColor3 = Color3.fromRGB(122, 162, 247)
+    headerLine.BackgroundTransparency = 0.65
+    headerLine.BorderSizePixel = 0
+    headerLine.Parent = header
 
-local closeButton = createButton( header, "Close", "×", UDim2.new(1,
--46, 0, 15), UDim2.fromOffset(28, 28), Color3.fromRGB(105, 46, 65) )
-closeButton.TextSize = 16 closeButton.ZIndex = 4
+    local pillStrip = Instance.new("Frame")
+    pillStrip.Name = "HeaderPills"
+    pillStrip.Position = UDim2.fromOffset(18, 36)
+    pillStrip.Size = UDim2.new(1, -120, 0, 20)
+    pillStrip.BackgroundTransparency = 1
+    pillStrip.ZIndex = 3
+    pillStrip.Parent = header
 
-local tabBar = Instance.new("Frame") tabBar.Name = "Tabs"
-tabBar.Position = UDim2.fromOffset(14, 72) tabBar.Size = UDim2.new(1,
--28, 0, 36) tabBar.BackgroundTransparency = 1 tabBar.Parent = mainFrame
+    local layout = Instance.new("UIListLayout")
+    layout.FillDirection = Enum.FillDirection.Horizontal
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = pillStrip
 
-local analyzeTab = createButton( tabBar, "AnalyzeTab", "ANALYZE",
-UDim2.fromOffset(0, 0), UDim2.new(1 / 3, -5, 1, 0), THEME.accent )
+    local function makePill(name, txt, bg, fg, order)
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = name
+        lbl.LayoutOrder = order
+        lbl.AutomaticSize = Enum.AutomaticSize.X
+        lbl.Size = UDim2.fromOffset(0, 18)
+        lbl.BackgroundColor3 = bg
+        lbl.BorderSizePixel = 0
+        lbl.Font = Enum.Font.GothamBold
+        lbl.Text = "  " .. txt .. "  "
+        lbl.TextSize = 10
+        lbl.TextColor3 = fg
+        lbl.ZIndex = 4
+        lbl.Parent = pillStrip
+        addCorner(lbl, 6)
+        addStroke(lbl, Color3.new(1, 1, 1), 0.88, 1)
+        return lbl
+    end
 
-local threatsTab = createButton( tabBar, "ThreatsTab", "THREATS",
-UDim2.new(1 / 3, 3, 0, 0), UDim2.new(1 / 3, -6, 1, 0), THEME.surface2 )
+    MobileSupport.headerPills = {
+        fp = makePill("FPPill", "FP: OFF", Color3.fromRGB(34, 38, 52), THEME.muted, 1),
+        live = makePill("LivePill", "LIVE: ON", Color3.fromRGB(28, 72, 56), THEME.success, 2),
+        engine = makePill("EnginePill", "BLITZ • NORMAL", Color3.fromRGB(38, 48, 76), THEME.accent2, 3),
+    }
+end
 
-local settingsTab = createButton( tabBar, "SettingsTab", "SETTINGS",
-UDim2.new(2 / 3, 2, 0, 0), UDim2.new(1 / 3, -2, 1, 0), THEME.surface2 )
+MobileSupport.minimizeButton = createButton(header, "Minimize", "—", UDim2.new(1, -82, 0, 18), UDim2.fromOffset(28, 28), THEME.surface3)
+MobileSupport.minimizeButton.TextSize = 17
+MobileSupport.minimizeButton.ZIndex = 4
 
-local contentHolder = Instance.new("ScrollingFrame") contentHolder.Name
-= "Content" contentHolder.Position = UDim2.fromOffset(14, 116)
-contentHolder.Size = UDim2.new(1, -28, 0, 394)
-contentHolder.BackgroundTransparency = 1 contentHolder.BorderSizePixel =
-0 contentHolder.CanvasSize = UDim2.fromOffset(0, 394)
+MobileSupport.closeButton = createButton(header, "Close", "×", UDim2.new(1, -46, 0, 18), UDim2.fromOffset(28, 28), Color3.fromRGB(105, 46, 65))
+MobileSupport.closeButton.TextSize = 16
+MobileSupport.closeButton.ZIndex = 4
+
+local tabBar = Instance.new("Frame")
+tabBar.Name = "Tabs"
+tabBar.Position = UDim2.fromOffset(14, 72)
+tabBar.Size = UDim2.new(1, -28, 0, 34)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = mainFrame
+
+MobileSupport.analyzeTab = createButton(tabBar, "AnalyzeTab", "ANALYZE", UDim2.fromOffset(0, 0), UDim2.new(0.25, -4, 1, 0), THEME.accent)
+MobileSupport.threatsTab = createButton(tabBar, "ThreatsTab", "THREATS", UDim2.new(0.25, 2, 0, 0), UDim2.new(0.25, -4, 1, 0), THEME.surface2)
+MobileSupport.reviewTab = createButton(tabBar, "ReviewTab", "REVIEW", UDim2.new(0.50, 2, 0, 0), UDim2.new(0.25, -4, 1, 0), THEME.surface2)
+MobileSupport.settingsTab = createButton(tabBar, "SettingsTab", "SETTINGS", UDim2.new(0.75, 2, 0, 0), UDim2.new(0.25, -2, 1, 0), THEME.surface2)
+
+local contentHolder = Instance.new("ScrollingFrame")
+contentHolder.Name = "Content"
+contentHolder.Position = UDim2.fromOffset(14, 114)
+contentHolder.Size = UDim2.new(1, -28, 0, 434)
+contentHolder.BackgroundTransparency = 1
+contentHolder.BorderSizePixel = 0
+contentHolder.CanvasSize = UDim2.fromOffset(0, 434)
 contentHolder.AutomaticCanvasSize = Enum.AutomaticSize.None
 contentHolder.ScrollingDirection = Enum.ScrollingDirection.Y
-contentHolder.ScrollBarThickness = 4 contentHolder.ScrollBarImageColor3
-= THEME.accent2 contentHolder.ScrollBarImageTransparency = 0.25
+contentHolder.ScrollBarThickness = 4
+contentHolder.ScrollBarImageColor3 = THEME.accent2
+contentHolder.ScrollBarImageTransparency = 0.25
 contentHolder.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
-contentHolder.ClipsDescendants = true contentHolder.Parent = mainFrame
+contentHolder.ClipsDescendants = true
+contentHolder.Parent = mainFrame
 
-local analyzePage = Instance.new("Frame") analyzePage.Name =
-"AnalyzePage" analyzePage.Size = UDim2.new(1, 0, 0, 394)
-analyzePage.BackgroundTransparency = 1 analyzePage.Parent =
-contentHolder
+MobileSupport.analyzePage = Instance.new("Frame")
+MobileSupport.analyzePage.Name = "AnalyzePage"
+MobileSupport.analyzePage.Size = UDim2.new(1, 0, 0, 434)
+MobileSupport.analyzePage.BackgroundTransparency = 1
+MobileSupport.analyzePage.Parent = contentHolder
 
-local threatsPage = Instance.new("Frame") threatsPage.Name =
-"ThreatsPage" threatsPage.Size = UDim2.new(1, 0, 0, 394)
-threatsPage.BackgroundTransparency = 1 threatsPage.Visible = false
-threatsPage.Parent = contentHolder
+MobileSupport.threatsPage = Instance.new("Frame")
+MobileSupport.threatsPage.Name = "ThreatsPage"
+MobileSupport.threatsPage.Size = UDim2.new(1, 0, 0, 434)
+MobileSupport.threatsPage.BackgroundTransparency = 1
+MobileSupport.threatsPage.Visible = false
+MobileSupport.threatsPage.Parent = contentHolder
 
-local settingsPage = Instance.new("Frame") settingsPage.Name =
-"SettingsPage" settingsPage.Size = UDim2.new(1, 0, 0, 590)
-settingsPage.BackgroundTransparency = 1 settingsPage.Visible = false
-settingsPage.Parent = contentHolder
+MobileSupport.reviewPage = Instance.new("Frame")
+MobileSupport.reviewPage.Name = "ReviewPage"
+MobileSupport.reviewPage.Size = UDim2.new(1, 0, 0, 434)
+MobileSupport.reviewPage.BackgroundTransparency = 1
+MobileSupport.reviewPage.Visible = false
+MobileSupport.reviewPage.Parent = contentHolder
+
+MobileSupport.settingsPage = Instance.new("Frame")
+MobileSupport.settingsPage.Name = "SettingsPage"
+MobileSupport.settingsPage.Size = UDim2.new(1, 0, 0, 718)
+MobileSupport.settingsPage.BackgroundTransparency = 1
+MobileSupport.settingsPage.Visible = false
+MobileSupport.settingsPage.Parent = contentHolder
 
 MobileSupport.controlRow = Instance.new("Frame")
 MobileSupport.controlRow.Size = UDim2.new(1, 0, 0, 34)
 MobileSupport.controlRow.BackgroundTransparency = 1
-MobileSupport.controlRow.Parent = analyzePage
+MobileSupport.controlRow.Parent = MobileSupport.analyzePage
 
-local aiButton = createButton( MobileSupport.controlRow, "AIButton",
-"AI: ON", UDim2.fromOffset(0, 0), UDim2.new(0.22, -4, 1, 0),
-THEME.success )
+MobileSupport.aiButton = createButton(MobileSupport.controlRow, "AIButton", "AI: ON", UDim2.fromOffset(0, 0), UDim2.new(0.22, -4, 1, 0), THEME.success)
+MobileSupport.sideButton = createButton(MobileSupport.controlRow, "SideButton", "SIDE: WHITE", UDim2.new(0.22, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), Color3.fromRGB(196, 200, 216))
+MobileSupport.sideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
+MobileSupport.modeButton = createButton(MobileSupport.controlRow, "ModeButton", "MODE: BLITZ", UDim2.new(0.50, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), THEME.accent)
+MobileSupport.autoButton = createButton(MobileSupport.controlRow, "AutoButton", "AUTO: OFF", UDim2.new(0.78, 3, 0, 0), UDim2.new(0.22, -3, 1, 0), THEME.surface2)
 
-local sideButton = createButton( MobileSupport.controlRow, "SideButton",
-"SIDE: WHITE", UDim2.new(0.22, 3, 0, 0), UDim2.new(0.28, -4, 1, 0),
-Color3.fromRGB(196, 200, 216) ) sideButton.TextColor3 =
-Color3.fromRGB(31, 35, 48)
+MobileSupport.openingLabel = createLabel(MobileSupport.analyzePage, "Opening", "Opening: waiting for board scan", UDim2.fromOffset(2, 38), UDim2.new(1, -4, 0, 20), 12, THEME.muted, Enum.Font.GothamMedium)
 
-local modeButton = createButton( MobileSupport.controlRow, "ModeButton",
-"MODE: BLITZ", UDim2.new(0.50, 3, 0, 0), UDim2.new(0.28, -4, 1, 0),
-THEME.accent )
+MobileSupport.evaluationPanel = createPanel(MobileSupport.analyzePage, "EvaluationPanel", UDim2.fromOffset(0, 62), UDim2.new(1, 0, 0, 62))
+MobileSupport.evaluationTitle = createLabel(MobileSupport.evaluationPanel, "EvaluationTitle", "POSITION EVALUATION", UDim2.fromOffset(12, 6), UDim2.fromOffset(146, 18), 10, THEME.muted, Enum.Font.GothamBold)
 
-local autoButton = createButton( MobileSupport.controlRow, "AutoButton",
-"AUTO: OFF", UDim2.new(0.78, 3, 0, 0), UDim2.new(0.22, -3, 1, 0),
-THEME.surface2 )
+do
+    local wp = createLabel(MobileSupport.evaluationPanel, "WinPctLabel", "W 50% | B 50%", UDim2.new(0.5, -56, 0, 6), UDim2.fromOffset(112, 18), 10, THEME.accent2, Enum.Font.GothamBold)
+    wp.TextXAlignment = Enum.TextXAlignment.Center
+    MobileSupport.winPctLabel = wp
+end
 
-local openingLabel = createLabel( analyzePage, "Opening", "Opening: waiting for board scan", UDim2.fromOffset(2, 40), UDim2.new(1, -4, 0,
-20), 12, THEME.muted, Enum.Font.GothamMedium )
+MobileSupport.evaluationText = createLabel(MobileSupport.evaluationPanel, "EvaluationText", "EQUAL", UDim2.new(1, -170, 0, 6), UDim2.fromOffset(158, 18), 11, THEME.text, Enum.Font.GothamBold)
+MobileSupport.evaluationText.TextXAlignment = Enum.TextXAlignment.Right
 
-MobileSupport.evaluationPanel = createPanel( analyzePage,
-"EvaluationPanel", UDim2.fromOffset(0, 66), UDim2.new(1, 0, 0, 58) )
+MobileSupport.evaluationBar = Instance.new("Frame")
+MobileSupport.evaluationBar.Position = UDim2.fromOffset(12, 32)
+MobileSupport.evaluationBar.Size = UDim2.new(1, -24, 0, 16)
+MobileSupport.evaluationBar.BackgroundColor3 = THEME.blackBar
+MobileSupport.evaluationBar.BorderSizePixel = 0
+MobileSupport.evaluationBar.ClipsDescendants = true
+MobileSupport.evaluationBar.Parent = MobileSupport.evaluationPanel
+addCorner(MobileSupport.evaluationBar, 8)
 
-MobileSupport.evaluationTitle = createLabel(
-MobileSupport.evaluationPanel, "EvaluationTitle", "POSITION EVALUATION",
-UDim2.fromOffset(12, 5), UDim2.fromOffset(180, 18), 10, THEME.muted,
-Enum.Font.GothamBold )
+MobileSupport.whiteEvaluationFill = Instance.new("Frame")
+MobileSupport.whiteEvaluationFill.Position = UDim2.fromScale(0.5, 0)
+MobileSupport.whiteEvaluationFill.Size = UDim2.fromScale(0.5, 1)
+MobileSupport.whiteEvaluationFill.BackgroundColor3 = THEME.whiteBar
+MobileSupport.whiteEvaluationFill.BorderSizePixel = 0
+MobileSupport.whiteEvaluationFill.Parent = MobileSupport.evaluationBar
 
-local evaluationText = createLabel( MobileSupport.evaluationPanel,
-"EvaluationText", "EQUAL", UDim2.new(1, -170, 0, 5),
-UDim2.fromOffset(158, 18), 11, THEME.text, Enum.Font.GothamBold )
-evaluationText.TextXAlignment = Enum.TextXAlignment.Right
+MobileSupport.evaluationMarker = Instance.new("Frame")
+MobileSupport.evaluationMarker.AnchorPoint = Vector2.new(0.5, 0)
+MobileSupport.evaluationMarker.Position = UDim2.fromScale(0.5, 0)
+MobileSupport.evaluationMarker.Size = UDim2.fromOffset(2, 16)
+MobileSupport.evaluationMarker.BackgroundColor3 = THEME.accent2
+MobileSupport.evaluationMarker.BorderSizePixel = 0
+MobileSupport.evaluationMarker.Parent = MobileSupport.evaluationBar
 
-local evaluationBar = Instance.new("Frame") evaluationBar.Position =
-UDim2.fromOffset(12, 31) evaluationBar.Size = UDim2.new(1, -24, 0, 15)
-evaluationBar.BackgroundColor3 = THEME.blackBar
-evaluationBar.BorderSizePixel = 0 evaluationBar.ClipsDescendants = true
-evaluationBar.Parent = MobileSupport.evaluationPanel
-addCorner(evaluationBar, 7)
+MobileSupport.bestMovePanel = createPanel(MobileSupport.analyzePage, "BestMovePanel", UDim2.fromOffset(0, 132), UDim2.new(1, 0, 0, 80))
+MobileSupport.bestBadge = createLabel(MobileSupport.bestMovePanel, "Badge", "BEST MOVE", UDim2.fromOffset(13, 6), UDim2.fromOffset(140, 16), 10, THEME.success, Enum.Font.GothamBold)
+MobileSupport.bestMoveText = createLabel(MobileSupport.bestMovePanel, "BestMove", "-- → --", UDim2.fromOffset(13, 21), UDim2.fromOffset(216, 30), 23, THEME.text, Enum.Font.GothamBold)
+MobileSupport.bestNotationText = createLabel(MobileSupport.bestMovePanel, "BestNotation", "--", UDim2.new(1, -104, 0, 20), UDim2.fromOffset(88, 30), 22, THEME.accent2, Enum.Font.GothamBold)
+MobileSupport.bestNotationText.TextXAlignment = Enum.TextXAlignment.Right
+MobileSupport.expectedReplyText = createLabel(MobileSupport.bestMovePanel, "ExpectedReply", "Expected reply: --", UDim2.fromOffset(13, 52), UDim2.new(1, -26, 0, 20), 11, THEME.muted, Enum.Font.Gotham)
 
-local whiteEvaluationFill = Instance.new("Frame")
-whiteEvaluationFill.Position = UDim2.fromScale(0.5, 0)
-whiteEvaluationFill.Size = UDim2.fromScale(0.5, 1)
-whiteEvaluationFill.BackgroundColor3 = THEME.whiteBar
-whiteEvaluationFill.BorderSizePixel = 0 whiteEvaluationFill.Parent =
-evaluationBar
+MobileSupport.topMovesTitle = createLabel(MobileSupport.analyzePage, "TopMovesTitle", "TOP 3 CHOICES — click one to preview it", UDim2.fromOffset(2, 218), UDim2.new(1, -4, 0, 16), 10, THEME.muted, Enum.Font.GothamBold)
 
-local evaluationMarker = Instance.new("Frame")
-evaluationMarker.AnchorPoint = Vector2.new(0.5, 0)
-evaluationMarker.Position = UDim2.fromScale(0.5, 0)
-evaluationMarker.Size = UDim2.fromOffset(2, 15)
-evaluationMarker.BackgroundColor3 = THEME.accent2
-evaluationMarker.BorderSizePixel = 0 evaluationMarker.Parent =
-evaluationBar
+MobileSupport.moveRows = {}
+for idx = 1, TOP_MOVE_COUNT do
+    local row = createButton(
+        MobileSupport.analyzePage,
+        "MoveRow" .. tostring(idx),
+        tostring(idx) .. ". Waiting for analysis...",
+        UDim2.fromOffset(0, 238 + (idx - 1) * 38),
+        UDim2.new(1, 0, 0, 32),
+        idx == 1 and THEME.surface3 or THEME.surface2
+    )
+    row.TextXAlignment = Enum.TextXAlignment.Left
+    row.TextSize = 11
+    row.Text = " " .. row.Text
+    MobileSupport.moveRows[idx] = row
+end
 
-MobileSupport.bestMovePanel = createPanel( analyzePage, "BestMovePanel",
-UDim2.fromOffset(0, 132), UDim2.new(1, 0, 0, 84) )
+do
+    local livePanel = createPanel(MobileSupport.analyzePage, "LiveReviewHud", UDim2.fromOffset(0, 354), UDim2.new(1, 0, 0, 32))
+    livePanel.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+    local badge = Instance.new("TextLabel")
+    badge.Name = "LiveBadge"
+    badge.Position = UDim2.fromOffset(8, 6)
+    badge.Size = UDim2.fromOffset(62, 20)
+    badge.BackgroundColor3 = THEME.accent2
+    badge.BorderSizePixel = 0
+    badge.Font = Enum.Font.GothamBold
+    badge.Text = "LIVE"
+    badge.TextSize = 10
+    badge.TextColor3 = Color3.new(1, 1, 1)
+    badge.Parent = livePanel
+    addCorner(badge, 6)
 
-MobileSupport.bestBadge = createLabel( MobileSupport.bestMovePanel,
-"Badge", "BEST MOVE", UDim2.fromOffset(13, 7), UDim2.fromOffset(128,
-16), 10, THEME.success, Enum.Font.GothamBold )
+    local infoLbl = createLabel(livePanel, "LiveInfo", "Live Review: waiting for moves...", UDim2.fromOffset(78, 0), UDim2.new(1, -86, 1, 0), 11, THEME.text, Enum.Font.GothamMedium)
+    MobileSupport.liveHud = {
+        panel = livePanel,
+        badge = badge,
+        info = infoLbl,
+    }
+end
 
-local bestMoveText = createLabel( MobileSupport.bestMovePanel,
-"BestMove", "-- → --", UDim2.fromOffset(13, 22), UDim2.fromOffset(210,
-32), 24, THEME.text, Enum.Font.GothamBold )
-
-local bestNotationText = createLabel( MobileSupport.bestMovePanel,
-"BestNotation", "--", UDim2.new(1, -104, 0, 21), UDim2.fromOffset(88,
-32), 22, THEME.accent2, Enum.Font.GothamBold )
-bestNotationText.TextXAlignment = Enum.TextXAlignment.Right
-
-local expectedReplyText = createLabel( MobileSupport.bestMovePanel,
-"ExpectedReply", "Expected reply: --", UDim2.fromOffset(13, 54),
-UDim2.new(1, -26, 0, 20), 11, THEME.muted, Enum.Font.Gotham )
-
-MobileSupport.topMovesTitle = createLabel( analyzePage, "TopMovesTitle",
-"TOP 3 CHOICES — click one to preview it", UDim2.fromOffset(2, 223),
-UDim2.new(1, -4, 0, 18), 10, THEME.muted, Enum.Font.GothamBold )
-
-local moveRows = {} for index = 1, TOP_MOVE_COUNT do local row =
-createButton( analyzePage, "MoveRow" .. tostring(index), tostring(index)
-.. ". Waiting for analysis…", UDim2.fromOffset(0, 245 + (index - 1) *
-38), UDim2.new(1, 0, 0, 32), index == 1 and THEME.surface3 or
-THEME.surface2 ) row.TextXAlignment = Enum.TextXAlignment.Left
-row.TextSize = 11 row.Text = " " .. row.Text moveRows[index] = row end
-
-local analyzeButton = createButton( analyzePage, "AnalyzeButton",
-"ANALYZE NEAREST BOARD", UDim2.fromOffset(0, 361), UDim2.new(1, 0, 0,
-33), THEME.accent ) analyzeButton.TextSize = 13
+MobileSupport.analyzeButton = createButton(MobileSupport.analyzePage, "AnalyzeButton", "ANALYZE NEAREST BOARD", UDim2.fromOffset(0, 392), UDim2.new(1, 0, 0, 38), THEME.accent)
+MobileSupport.analyzeButton.TextSize = 13
 
 MobileSupport.analyzeGradient = Instance.new("UIGradient")
-MobileSupport.analyzeGradient.Color = ColorSequence.new(THEME.accent,
-THEME.accent2) MobileSupport.analyzeGradient.Parent = analyzeButton
+MobileSupport.analyzeGradient.Color = ColorSequence.new(THEME.accent, THEME.accent2)
+MobileSupport.analyzeGradient.Parent = MobileSupport.analyzeButton
 
-MobileSupport.threatHeader = createLabel( threatsPage, "ThreatHeader",
-"TACTICAL THREAT SCANNER", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0,
-24), 13, THEME.text, Enum.Font.GothamBold )
+MobileSupport.threatHeader = createLabel(MobileSupport.threatsPage, "ThreatHeader", "TACTICAL THREAT SCANNER", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
+MobileSupport.checkPanel = createPanel(MobileSupport.threatsPage, "CheckPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 48))
+MobileSupport.checkStatusLabel = createLabel(MobileSupport.checkPanel, "CheckStatus", "King status: waiting for scan", UDim2.fromOffset(13, 0), UDim2.new(1, -26, 1, 0), 13, THEME.muted, Enum.Font.GothamBold)
 
-MobileSupport.checkPanel = createPanel( threatsPage, "CheckPanel",
-UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 48) )
+MobileSupport.hangingPanel = createPanel(MobileSupport.threatsPage, "HangingPanel", UDim2.fromOffset(0, 87), UDim2.new(0.49, 0, 0, 142))
+createLabel(MobileSupport.hangingPanel, "Title", "HANGING PIECES", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.danger, Enum.Font.GothamBold)
+MobileSupport.hangingText = createLabel(MobileSupport.hangingPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11, THEME.text, Enum.Font.Gotham)
+MobileSupport.hangingText.TextWrapped = true
+MobileSupport.hangingText.TextYAlignment = Enum.TextYAlignment.Top
 
-local checkStatusLabel = createLabel( MobileSupport.checkPanel,
-"CheckStatus", "King status: waiting for scan", UDim2.fromOffset(13, 0),
-UDim2.new(1, -26, 1, 0), 13, THEME.muted, Enum.Font.GothamBold )
+MobileSupport.attackedPanel = createPanel(MobileSupport.threatsPage, "AttackedPanel", UDim2.new(0.51, 0, 0, 87), UDim2.new(0.49, 0, 0, 142))
+createLabel(MobileSupport.attackedPanel, "Title", "UNDER ATTACK", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.warning, Enum.Font.GothamBold)
+MobileSupport.attackedText = createLabel(MobileSupport.attackedPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11, THEME.text, Enum.Font.Gotham)
+MobileSupport.attackedText.TextWrapped = true
+MobileSupport.attackedText.TextYAlignment = Enum.TextYAlignment.Top
 
-MobileSupport.hangingPanel = createPanel( threatsPage, "HangingPanel",
-UDim2.fromOffset(0, 87), UDim2.new(0.49, 0, 0, 142) )
+MobileSupport.capturePanel = createPanel(MobileSupport.threatsPage, "CapturePanel", UDim2.fromOffset(0, 237), UDim2.new(1, 0, 0, 72))
+createLabel(MobileSupport.capturePanel, "Title", "BEST AVAILABLE CAPTURE", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.success, Enum.Font.GothamBold)
+MobileSupport.bestCaptureText = createLabel(MobileSupport.capturePanel, "Capture", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 0, 30), 15, THEME.text, Enum.Font.GothamBold)
 
-createLabel( MobileSupport.hangingPanel, "Title", "HANGING PIECES",
-UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.danger,
-Enum.Font.GothamBold )
+MobileSupport.targetPanel = createPanel(MobileSupport.threatsPage, "TargetPanel", UDim2.fromOffset(0, 317), UDim2.new(1, 0, 0, 77))
+createLabel(MobileSupport.targetPanel, "Title", "VALUABLE ENEMY TARGETS", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.accent2, Enum.Font.GothamBold)
+MobileSupport.targetText = createLabel(MobileSupport.targetPanel, "Targets", "No scan yet.", UDim2.fromOffset(12, 27), UDim2.new(1, -24, 0, 39), 11, THEME.text, Enum.Font.Gotham)
+MobileSupport.targetText.TextWrapped = true
 
-local hangingText = createLabel( MobileSupport.hangingPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11,
-THEME.text, Enum.Font.Gotham ) hangingText.TextWrapped = true
-hangingText.TextYAlignment = Enum.TextYAlignment.Top
+do
+    local rp = MobileSupport.reviewPage
+    local startBtn = createButton(rp, "ReviewStartButton", "REVIEW GAME", UDim2.fromOffset(0, 0), UDim2.new(0.46, -4, 0, 34), THEME.accent)
+    local srcBtn = createButton(rp, "ReviewSourceButton", "ENGINE: AUTO (SF/LI)", UDim2.new(0.46, 2, 0, 0), UDim2.new(0.34, -4, 0, 34), THEME.surface3)
+    srcBtn.TextScaled = true
+    local srcCons = Instance.new("UITextSizeConstraint")
+    srcCons.MaxTextSize = 12
+    srcCons.MinTextSize = 8
+    srcCons.Parent = srcBtn
+    local liveBtn = createButton(rp, "LiveToggleButton", "LIVE: ON", UDim2.new(0.80, 2, 0, 0), UDim2.new(0.20, -2, 0, 34), THEME.success)
+    liveBtn.TextScaled = true
+    local liveCons = Instance.new("UITextSizeConstraint")
+    liveCons.MaxTextSize = 12
+    liveCons.MinTextSize = 8
+    liveCons.Parent = liveBtn
+    local statusLbl = createLabel(rp, "ReviewStatus", "Play a game on the 2D board, then press REVIEW GAME.", UDim2.fromOffset(2, 38), UDim2.new(1, -4, 0, 18), 11, THEME.muted, Enum.Font.GothamMedium)
 
-MobileSupport.attackedPanel = createPanel( threatsPage, "AttackedPanel",
-UDim2.new(0.51, 0, 0, 87), UDim2.new(0.49, 0, 0, 142) )
+    local summaryPanel = createPanel(rp, "ReviewSummaryPanel", UDim2.fromOffset(0, 60), UDim2.new(1, 0, 0, 58))
+    local accLbl = createLabel(summaryPanel, "AccLabel", "White Accuracy: --%   •   Black Accuracy: --%", UDim2.fromOffset(12, 6), UDim2.new(1, -24, 0, 20), 11, THEME.text, Enum.Font.GothamBold)
+    local countsLbl = createLabel(summaryPanel, "CountsLabel", "!! 0  •  ! 0  •  ★ 0  •  ?! 0  •  ? 0  •  ?? 0", UDim2.fromOffset(12, 29), UDim2.new(1, -24, 0, 20), 11, THEME.muted, Enum.Font.GothamMedium)
 
-createLabel( MobileSupport.attackedPanel, "Title", "UNDER ATTACK",
-UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.warning,
-Enum.Font.GothamBold )
+    local moveCard = createPanel(rp, "ReviewMoveCard", UDim2.fromOffset(0, 124), UDim2.new(1, 0, 0, 84))
+    local moveTitle = createLabel(moveCard, "MoveTitle", "Starting Position", UDim2.fromOffset(12, 7), UDim2.new(1, -130, 0, 24), 15, THEME.text, Enum.Font.GothamBold)
+    local clsPill = Instance.new("TextLabel")
+    clsPill.Name = "ClassPill"
+    clsPill.Position = UDim2.new(1, -118, 0, 7)
+    clsPill.Size = UDim2.fromOffset(106, 22)
+    clsPill.BackgroundColor3 = THEME.surface2
+    clsPill.BorderSizePixel = 0
+    clsPill.Font = Enum.Font.GothamBold
+    clsPill.Text = "START"
+    clsPill.TextSize = 11
+    clsPill.TextColor3 = THEME.text
+    clsPill.Parent = moveCard
+    addCorner(clsPill, 8)
 
-local attackedText = createLabel( MobileSupport.attackedPanel, "Body",
-"No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11,
-THEME.text, Enum.Font.Gotham ) attackedText.TextWrapped = true
-attackedText.TextYAlignment = Enum.TextYAlignment.Top
+    local evalLbl = createLabel(moveCard, "EvalLine", "Eval: +0.00   •   Win% drop: 0.0%   •   Best: --", UDim2.fromOffset(12, 34), UDim2.new(1, -24, 0, 20), 11, THEME.accent2, Enum.Font.GothamBold)
+    local srcLine = createLabel(moveCard, "SourceLine", "Engine: Ready   •   Opening: --", UDim2.fromOffset(12, 56), UDim2.new(1, -24, 0, 18), 10, THEME.muted, Enum.Font.Gotham)
 
-MobileSupport.capturePanel = createPanel( threatsPage, "CapturePanel",
-UDim2.fromOffset(0, 237), UDim2.new(1, 0, 0, 72) )
+    local navRow = Instance.new("Frame")
+    navRow.Name = "ReviewNavRow"
+    navRow.Position = UDim2.fromOffset(0, 214)
+    navRow.Size = UDim2.new(1, 0, 0, 34)
+    navRow.BackgroundTransparency = 1
+    navRow.Parent = rp
 
-createLabel( MobileSupport.capturePanel, "Title", "BEST AVAILABLE CAPTURE", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10,
-THEME.success, Enum.Font.GothamBold )
+    local firstBtn = createButton(navRow, "FirstPly", "|<", UDim2.fromOffset(0, 0), UDim2.new(0.16, -4, 1, 0), THEME.surface3)
+    local prevBtn = createButton(navRow, "PrevPly", "<", UDim2.new(0.16, 2, 0, 0), UDim2.new(0.18, -4, 1, 0), THEME.surface3)
+    local plyLbl = createLabel(navRow, "PlyCounter", "Ply 0 / 0", UDim2.new(0.34, 2, 0, 0), UDim2.new(0.32, -4, 1, 0), 12, THEME.text, Enum.Font.GothamBold)
+    plyLbl.TextXAlignment = Enum.TextXAlignment.Center
+    local nextBtn = createButton(navRow, "NextPly", ">", UDim2.new(0.66, 2, 0, 0), UDim2.new(0.18, -4, 1, 0), THEME.surface3)
+    local lastBtn = createButton(navRow, "LastPly", ">|", UDim2.new(0.84, 2, 0, 0), UDim2.new(0.16, -2, 1, 0), THEME.surface3)
 
-local bestCaptureText = createLabel( MobileSupport.capturePanel,
-"Capture", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24,
-0, 30), 15, THEME.text, Enum.Font.GothamBold )
+    local listPanel = createPanel(rp, "ReviewMoveListPanel", UDim2.fromOffset(0, 254), UDim2.new(1, 0, 0, 180))
+    local movesScroll = Instance.new("ScrollingFrame")
+    movesScroll.Name = "MovesScroll"
+    movesScroll.Position = UDim2.fromOffset(6, 6)
+    movesScroll.Size = UDim2.new(1, -12, 1, -12)
+    movesScroll.BackgroundTransparency = 1
+    movesScroll.BorderSizePixel = 0
+    movesScroll.CanvasSize = UDim2.fromOffset(0, 0)
+    movesScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    movesScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    movesScroll.ScrollBarThickness = 4
+    movesScroll.ScrollBarImageColor3 = THEME.accent2
+    movesScroll.ClipsDescendants = true
+    movesScroll.Parent = listPanel
 
-MobileSupport.targetPanel = createPanel( threatsPage, "TargetPanel",
-UDim2.fromOffset(0, 317), UDim2.new(1, 0, 0, 77) )
+    local listLayout = Instance.new("UIListLayout")
+    listLayout.Padding = UDim.new(0, 4)
+    listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    listLayout.Parent = movesScroll
 
-createLabel( MobileSupport.targetPanel, "Title", "VALUABLE ENEMY TARGETS", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10,
-THEME.accent2, Enum.Font.GothamBold )
+    MobileSupport.reviewUi = {
+        startBtn = startBtn,
+        srcBtn = srcBtn,
+        liveBtn = liveBtn,
+        statusLbl = statusLbl,
+        accLbl = accLbl,
+        countsLbl = countsLbl,
+        moveTitle = moveTitle,
+        clsPill = clsPill,
+        evalLbl = evalLbl,
+        srcLine = srcLine,
+        firstBtn = firstBtn,
+        prevBtn = prevBtn,
+        plyLbl = plyLbl,
+        nextBtn = nextBtn,
+        lastBtn = lastBtn,
+        movesScroll = movesScroll,
+        rowCacheKey = nil,
+    }
+end
 
-local targetText = createLabel( MobileSupport.targetPanel, "Targets",
-"No scan yet.", UDim2.fromOffset(12, 27), UDim2.new(1, -24, 0, 39), 11,
-THEME.text, Enum.Font.Gotham ) targetText.TextWrapped = true
+createLabel(MobileSupport.settingsPage, "SettingsTitle", "HUB SETTINGS", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
+MobileSupport.settingsPanel = createPanel(MobileSupport.settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 502))
 
-createLabel( settingsPage, "SettingsTitle", "HUB SETTINGS",
-UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text,
-Enum.Font.GothamBold )
+MobileSupport.settingsSideButton = createButton(MobileSupport.settingsPanel, "SideSetting", "PLAYING COLOR: WHITE", UDim2.fromOffset(12, 12), UDim2.new(1, -24, 0, 36), Color3.fromRGB(196, 200, 216))
+MobileSupport.settingsSideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
+MobileSupport.settingsModeButton = createButton(MobileSupport.settingsPanel, "ModeSetting", "MODE: BLITZ", UDim2.fromOffset(12, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent)
+createButton(MobileSupport.settingsPanel, "EngineSwitch", "STYLE: NORMAL", UDim2.new(0.5, 6, 0, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+MobileSupport.settingsAutoButton = createButton(MobileSupport.settingsPanel, "AutoSetting", "AUTO: OFF", UDim2.fromOffset(12, 100), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "EloSkillSwitch", "ELO SKILL: FULL", UDim2.new(0.5, 6, 0, 100), UDim2.new(0.5, -18, 0, 36), THEME.success)
+MobileSupport.highlightButton = createButton(MobileSupport.settingsPanel, "HighlightSetting", "SQUARE HIGHLIGHTS: ON", UDim2.fromOffset(12, 144), UDim2.new(0.5, -18, 0, 36), THEME.success)
+MobileSupport.arrowButton = createButton(MobileSupport.settingsPanel, "ArrowSetting", "MOVE ARROW: ON", UDim2.new(0.5, 6, 0, 144), UDim2.new(0.5, -18, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "RankedArrowSwitch", "TOP 3 ARROWS: OFF", UDim2.fromOffset(12, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+MobileSupport.resetPositionButton = createButton(MobileSupport.settingsPanel, "ResetPosition", "RESET WINDOW", UDim2.new(0.5, 6, 0, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "BestOnlySwitch", "BEST MOVE ONLY: OFF", UDim2.fromOffset(12, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "PonderSwitch", "PONDER: OFF", UDim2.new(0.5, 6, 0, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "PremoveSwitch", "PREMOVE: needs Ponder", UDim2.fromOffset(12, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "NewGameSwitch", "NEW GAME (CLEAR MEMORY)", UDim2.new(0.5, 6, 0, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "CopyLogSwitch", "COPY GAME LOG", UDim2.fromOffset(12, 320), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+createButton(MobileSupport.settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG", UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "FairPlaySwitch", "FAIR PLAY: OFF", UDim2.fromOffset(12, 364), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY STYLE): ON", UDim2.new(0.5, 6, 0, 364), UDim2.new(0.5, -18, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF/LI)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+createButton(MobileSupport.settingsPanel, "FairPlayTestSwitch", "TEST FAIR PLAY", UDim2.new(0.5, 6, 0, 408), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "LiveReviewSwitch", "LIVE REVIEW: ON", UDim2.fromOffset(12, 452), UDim2.new(0.5, -18, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "DockedEvalBarSwitch", "BOARD EVAL BAR: ON", UDim2.new(0.5, 6, 0, 452), UDim2.new(0.5, -18, 0, 36), THEME.success)
 
-local settingsPanel = createPanel( settingsPage, "SettingsPanel",
-UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 370) )
+MobileSupport.modeInfoPanel = createPanel(MobileSupport.settingsPage, "ModeInfo", UDim2.fromOffset(0, 542), UDim2.new(1, 0, 0, 168))
+MobileSupport.modeInfoText = createLabel(
+    MobileSupport.modeInfoPanel,
+    "ModeInfoText",
+    "CLAUDE 6 ENGINE • ProbCut + History Leaf Pruning + 32K Incremental Pawn Hash + Precomputed Tables\nINSTANT / BLITZ / DEEP • high-NPS iterative deepening with Grandmaster depth\nSTYLE • 13 styles (Normal + all styles can play gambits when enabled)\nFAIR PLAY • advisory-only natural think pacing + bounded candidate variance (Off = max strength)\nLIVE & POST-GAME REVIEW + EVAL BAR • Auto (SF/LI/Local) + docked 2D eval bar + ! / !! anims\nBOOK • 210+ named opening lines incl. Alien, Martian, Danish, Halloween & Englund gambits",
+    UDim2.fromOffset(13, 8), UDim2.new(1, -26, 1, -16), 11, THEME.muted, Enum.Font.Gotham
+)
+MobileSupport.modeInfoText.TextWrapped = true
+MobileSupport.modeInfoText.TextYAlignment = Enum.TextYAlignment.Top
 
-local settingsSideButton = createButton( settingsPanel, "SideSetting",
-"PLAYING COLOR: WHITE", UDim2.fromOffset(12, 12), UDim2.new(1, -24, 0,
-36), Color3.fromRGB(196, 200, 216) ) settingsSideButton.TextColor3 =
-Color3.fromRGB(31, 35, 48)
+MobileSupport.footerStatus = createLabel(mainFrame, "FooterStatus", "Ready — move near a board and press Analyze.", UDim2.fromOffset(16, 556), UDim2.new(1, -164, 0, 28), 11, THEME.muted, Enum.Font.Gotham)
+MobileSupport.footerStatus.TextWrapped = true
 
-local settingsModeButton = createButton( settingsPanel, "ModeSetting",
-"MODE: BLITZ", UDim2.fromOffset(12, 56), UDim2.new(0.5, -18, 0, 36),
-THEME.accent )
+createButton(mainFrame, "CopyLinkButton", "COPY LINK", UDim2.new(1, -128, 0, 556), UDim2.fromOffset(112, 28), THEME.accent)
+mainFrame.CopyLinkButton.TextSize = 11
+mainFrame.CopyLinkButton.ZIndex = 6
 
-createButton( settingsPanel, "EngineSwitch", "STYLE: NORMAL",
-UDim2.new(0.5, 6, 0, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent2 )
+MobileSupport.launcherButton = createButton(screenGui, "Launcher", "♞", UDim2.new(1, -70, 1, -70), UDim2.fromOffset(52, 52), THEME.accent)
+MobileSupport.launcherButton.TextSize = 23
+MobileSupport.launcherButton.Visible = false
+MobileSupport.launcherButton.ZIndex = 50
+addCorner(MobileSupport.launcherButton, 17)
 
-local settingsAutoButton = createButton( settingsPanel, "AutoSetting",
-"AUTO: OFF", UDim2.fromOffset(12, 100), UDim2.new(0.5, -18, 0, 36),
-THEME.surface2 )
+local selectedSide = "white"
+local engineMode = "Blitz"
+local aiEnabled = true
+local autoEnabled = false
+local analyzing = false
+local menuVisible = true
+local collapsed = false
+local activeTab = "Analyze"
+MobileSupport.activeTab = activeTab
+MobileSupport.CONTENT_PAGE_HEIGHTS = { Analyze = 434, Threats = 434, Review = 434, Settings = 718 }
 
-createButton( settingsPanel, "EloSkillSwitch", "ELO SKILL: FULL",
-UDim2.new(0.5, 6, 0, 100), UDim2.new(0.5, -18, 0, 36), THEME.success )
-
-local highlightButton = createButton( settingsPanel, "HighlightSetting",
-"SQUARE HIGHLIGHTS: ON", UDim2.fromOffset(12, 144), UDim2.new(0.5, -18,
-0, 36), THEME.success )
-
-local arrowButton = createButton( settingsPanel, "ArrowSetting", "MOVE ARROW: ON", UDim2.new(0.5, 6, 0, 144), UDim2.new(0.5, -18, 0, 36),
-THEME.success )
-
-createButton( settingsPanel, "RankedArrowSwitch", "TOP 3 ARROWS: OFF",
-UDim2.fromOffset(12, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface2 )
-
-local resetPositionButton = createButton( settingsPanel,
-"ResetPosition", "RESET WINDOW", UDim2.new(0.5, 6, 0, 188),
-UDim2.new(0.5, -18, 0, 36), THEME.surface3 )
-
-createButton( settingsPanel, "BestOnlySwitch", "BEST MOVE ONLY: OFF",
-UDim2.fromOffset(12, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2 )
-createButton( settingsPanel, "PonderSwitch", "PONDER: OFF",
-UDim2.new(0.5, 6, 0, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2 )
-createButton( settingsPanel, "PremoveSwitch", "PREMOVE: needs Ponder",
-UDim2.fromOffset(12, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface2 )
-createButton( settingsPanel, "NewGameSwitch", "NEW GAME (CLEAR MEMORY)",
-UDim2.new(0.5, 6, 0, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface3 )
-createButton( settingsPanel, "CopyLogSwitch", "COPY GAME LOG",
-UDim2.fromOffset(12, 320), UDim2.new(0.5, -18, 0, 36), THEME.accent2 )
-createButton( settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG",
-UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3 )
-
-MobileSupport.modeInfoPanel = createPanel( settingsPage, "ModeInfo",
-UDim2.fromOffset(0, 410), UDim2.new(1, 0, 0, 158) )
-
-local modeInfoText = createLabel( MobileSupport.modeInfoPanel,
-"ModeInfoText", "INSTANT • quick answers, high-speed search\nBLITZ • deeper tactical search and higher NPS\nDEEP • maximum Grandmaster search depth\nSTYLE • 13 styles: Normal, Aggressive, Defensive, Passive and Tal, Petrosian, Fischer, Kasparov, Karpov, Carlsen, Capablanca, Morphy, Alien\nPONDER • keeps thinking on the opponent's turn\nPREMOVE • red dashed arrow = move to prepare (needs Ponder)\nBOOK • 210+ named opening lines incl. Alien and Martian gambits; Claude 5.1 Gemini checks every book move itself", UDim2.fromOffset(13, 8), UDim2.new(1, -26, 1,
--16), 11, THEME.muted, Enum.Font.Gotham ) modeInfoText.TextWrapped =
-true modeInfoText.TextYAlignment = Enum.TextYAlignment.Top
-
-local footerStatus = createLabel( mainFrame, "FooterStatus", "Ready — move near a board and press Analyze.", UDim2.fromOffset(16, 516),
-UDim2.new(1, -164, 0, 27), 11, THEME.muted, Enum.Font.Gotham )
-footerStatus.TextWrapped = true
-
-createButton( mainFrame, "CopyLinkButton", "COPY LINK", UDim2.new(1,
--128, 0, 516), UDim2.fromOffset(112, 27), THEME.accent )
-mainFrame.CopyLinkButton.TextSize = 11 mainFrame.CopyLinkButton.ZIndex =
-6
-
-local launcherButton = createButton( screenGui, "Launcher", "♞",
-UDim2.new(1, -70, 1, -70), UDim2.fromOffset(52, 52), THEME.accent )
-launcherButton.TextSize = 23 launcherButton.Visible = false
-launcherButton.ZIndex = 50 addCorner(launcherButton, 17)
-
-local selectedSide = "white" local engineMode = "Blitz" local aiEnabled
-= true local autoEnabled = false local analyzing = false local
-menuVisible = true local collapsed = false local activeTab = "Analyze"
-local CONTENT_PAGE_HEIGHTS = { Analyze = 394, Threats = 394, Settings =
-584, }
-
-local function updateContentScrolling(resetPosition) local pageHeight =
-CONTENT_PAGE_HEIGHTS[activeTab] or 394 contentHolder.CanvasSize =
-UDim2.fromOffset(0, pageHeight)
-
+local function updateContentScrolling(resetPosition)
+    local pageHeight = MobileSupport.CONTENT_PAGE_HEIGHTS[activeTab] or 434
+    contentHolder.CanvasSize = UDim2.fromOffset(0, pageHeight)
     local holderHeight = contentHolder.AbsoluteSize.Y
     if holderHeight <= 1 then
         holderHeight = contentHolder.Size.Y.Offset
     end
-
     contentHolder.ScrollingEnabled = pageHeight > holderHeight + 1
-
     if resetPosition then
         contentHolder.CanvasPosition = Vector2.zero
     elseif contentHolder.CanvasPosition.Y > math.max(0, pageHeight - holderHeight) then
-        contentHolder.CanvasPosition = Vector2.new(
-            0,
-            math.max(0, pageHeight - holderHeight)
-        )
+        contentHolder.CanvasPosition = Vector2.new(0, math.max(0, pageHeight - holderHeight))
     end
-
 end
 
-local lastTableData = nil local lastBoard = nil local lastCandidates =
-{} local lastSearchInfo = nil local lastAnalyzedSignature = nil local
-previewedCandidateIndex = 1 local visibilityAnimationId = 0
+local lastTableData = nil
+local lastBoard = nil
+local lastCandidates = {}
+local lastSearchInfo = nil
+local lastAnalyzedSignature = nil
+local previewedCandidateIndex = 1
+MobileSupport.visibilityAnimationId = 0
 
-EngineCore.windowFocused = true EngineCore.suspend2DArrowsUntil = 0
-EngineCore.focusRefreshToken = 0 EngineCore.analysisGeneration = 0
+EngineCore.windowFocused = true
+EngineCore.suspend2DArrowsUntil = 0
+EngineCore.focusRefreshToken = 0
+EngineCore.analysisGeneration = 0
 EngineCore.activeAnalysisPositionKey = nil
 EngineCore.lastObservedPositionKey = nil
 EngineCore.pendingBoardPositionKey = nil
 EngineCore.pendingBoardStableScans = 0
 EngineCore.requiredStableBoardScans = 2
 EngineCore.committedVisualPositionKey = nil
-EngineCore.committedVisualMoveKey = nil EngineCore.tableIdentityMap =
-setmetatable({}, { __mode = "k" }) EngineCore.nextTableIdentity = 0
+EngineCore.committedVisualMoveKey = nil
+EngineCore.lastBoardGeomKey = nil
+EngineCore.tableIdentityMap = setmetatable({}, { __mode = "k" })
+EngineCore.nextTableIdentity = 0
 
-function EngineCore.getTableIdentity(tableData) if not tableData or not
-tableData.model then return "unknown-table" end
-
+function EngineCore.getTableIdentity(tableData)
+    if not tableData or not tableData.model then
+        return "unknown-table"
+    end
     local model = tableData.model
     local identity = EngineCore.tableIdentityMap[model]
     if not identity then
         EngineCore.nextTableIdentity += 1
-        local folderName = tableData.tablesetFolder
-            and tableData.tablesetFolder.Name
-            or "Tableset"
-        identity = folderName
-            .. "#"
-            .. tostring(EngineCore.nextTableIdentity)
-            .. "@"
-            .. tostring(tableData.index or 0)
+        local folderName = tableData.tablesetFolder and tableData.tablesetFolder.Name or "Tableset"
+        identity = folderName .. "#" .. tostring(EngineCore.nextTableIdentity) .. "@" .. tostring(tableData.index or 0)
         EngineCore.tableIdentityMap[model] = identity
     end
-
     return identity
-
 end
 
-function EngineCore.positionKey(tableData, board, side) if not tableData
-or not tableData.model or not board then return nil end
-
+function EngineCore.positionKey(tableData, board, side)
+    if not tableData or not tableData.model or not board then
+        return nil
+    end
     return EngineCore.getTableIdentity(tableData)
-        .. "|"
-        .. boardHash(board, side)
-        .. "|"
-        .. BoardTracker.fenStateKey()
-
+        .. "|" .. boardHash(board, side)
+        .. "|" .. BoardTracker.fenStateKey()
 end
 
-function EngineCore.analysisIsCurrent(generation, positionKey) return
-generation == EngineCore.analysisGeneration and (not positionKey or
-EngineCore.activeAnalysisPositionKey == positionKey) end
+function EngineCore.analysisIsCurrent(generation, positionKey)
+    return generation == EngineCore.analysisGeneration
+        and (not positionKey or EngineCore.activeAnalysisPositionKey == positionKey)
+end
 
 function EngineCore.abortActiveAnalysis(clearVisuals)
-EngineCore.analysisGeneration += 1 EngineCore.activeAnalysisPositionKey
-= nil analyzing = false analyzeButton.Active = true analyzeButton.Text =
-"ANALYZE NEAREST BOARD"
-
+    EngineCore.analysisGeneration += 1
+    EngineCore.activeAnalysisPositionKey = nil
+    analyzing = false
+    MobileSupport.analyzeButton.Active = true
+    MobileSupport.analyzeButton.Text = "ANALYZE NEAREST BOARD"
     if clearVisuals then
         hideBoardEffects()
     end
-
 end
 
-function EngineCore.get2DBoardGeometrySignature() local camera =
-Workspace.CurrentCamera local viewport = camera and camera.ViewportSize
-or Vector2.zero local names = { "a1", "h1", "a8", "h8" } local values =
-{ math.floor(viewport.X + 0.5), math.floor(viewport.Y + 0.5), }
-
-    for _, name in ipairs(names) do
-        local square = find2DBoardSquare(name)
-        if not square or not square:IsA("GuiObject") then
-            return nil
-        end
-
-        local position = square.AbsolutePosition
-        local size = square.AbsoluteSize
-        if size.X <= 1 or size.Y <= 1 then
-            return nil
-        end
-
-        table.insert(values, math.floor(position.X + 0.5))
-        table.insert(values, math.floor(position.Y + 0.5))
-        table.insert(values, math.floor(size.X + 0.5))
-        table.insert(values, math.floor(size.Y + 0.5))
+function EngineCore.get2DBoardGeometrySignature()
+    local camera = Workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.zero
+    local bounds = EngineCore.get2DBoardGridBounds()
+    if bounds then
+        return string.format(
+            "%d:%d:%d:%d:%d:%d:%s",
+            math.floor(viewport.X + 0.5),
+            math.floor(viewport.Y + 0.5),
+            math.floor(bounds.left + 0.5),
+            math.floor(bounds.top + 0.5),
+            math.floor(bounds.width + 0.5),
+            math.floor(bounds.height + 0.5),
+            tostring(bounds.flipped)
+        )
     end
-
-    return table.concat(values, ":")
-
+    return nil
 end
 
-function EngineCore.refreshBoardEffectsAfterWindowFocus(token) local
-lastSignature = nil local stableFrames = 0 local deadline = os.clock() +
-0.50
+function EngineCore.refreshBoardEffectsAfterWindowFocus(token)
+    local lastSignature = nil
+    local stableFrames = 0
+    local deadline = os.clock() + 0.50
 
     while token == EngineCore.focusRefreshToken
         and EngineCore.windowFocused
@@ -10541,47 +13202,79 @@ lastSignature = nil local stableFrames = 0 local deadline = os.clock() +
             lastSignature = signature
             stableFrames = signature and 1 or 0
         end
-
         if stableFrames >= 2 then
             break
         end
     end
 
-    if token ~= EngineCore.focusRefreshToken or not EngineCore.windowFocused then
+    if not HUB.alive() or token ~= EngineCore.focusRefreshToken or not EngineCore.windowFocused then
         return
     end
 
     EngineCore.suspend2DArrowsUntil = 0
-    if lastCandidates[previewedCandidateIndex] and lastTableData then
-        showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
-        EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+    if EngineCore.DockedEvalBar then
+        EngineCore.DockedEvalBar.syncGeometry()
     end
 
-    if EngineCore.ranked2DOverlay then
-        EngineCore.ranked2DOverlay.Enabled = true
+    if EngineCore.ReviewSystem and EngineCore.ReviewSystem.active then
+        if EngineCore.reviewOverlayGui then
+            EngineCore.reviewOverlayGui.Enabled = true
+        end
+        EngineCore.ReviewSystem.syncBoardForCurrentPly()
+    else
+        if EngineCore.liveReviewOverlayGui then
+            EngineCore.liveReviewOverlayGui.Enabled = EngineCore.ReviewSystem and EngineCore.ReviewSystem.liveEnabled == true
+        end
+        if lastCandidates[previewedCandidateIndex] and lastTableData then
+            showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
+            EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+        elseif EngineCore.premove.move and lastTableData then
+            EngineCore.refreshPremoveArrow()
+        end
+        if EngineCore.ranked2DOverlay then
+            EngineCore.ranked2DOverlay.Enabled = true
+        end
+        if EngineCore.ReviewSystem then
+            EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
+        end
     end
-
 end
 
 MobileSupport.windowFocusReleasedConnection = HUB.trackConnection(
-UserInputService.WindowFocusReleased:Connect(function()
-EngineCore.windowFocused = false EngineCore.focusRefreshToken += 1
-EngineCore.suspend2DArrowsUntil = math.huge
+    UserInputService.WindowFocusReleased:Connect(function()
+        EngineCore.windowFocused = false
+        EngineCore.focusRefreshToken += 1
+        EngineCore.suspend2DArrowsUntil = math.huge
 
-        -- Keep square highlights parented to their squares so they remain
-        -- available immediately when Roblox regains focus. Only hide the
-        -- absolute-position ranked-arrow layer until its geometry is refreshed.
         if EngineCore.ranked2DOverlay then
             EngineCore.ranked2DOverlay.Enabled = false
         end
-    end))
+        if EngineCore.ReviewAnimator then
+            EngineCore.ReviewAnimator.cancel()
+        end
+        if EngineCore.reviewOverlayGui then
+            EngineCore.reviewOverlayGui.Enabled = false
+        end
+        if EngineCore.liveReviewOverlayGui then
+            EngineCore.liveReviewOverlayGui.Enabled = false
+        end
+        if EngineCore.DockedEvalBar then
+            EngineCore.DockedEvalBar.syncGeometry()
+        end
+    end)
+)
 
 MobileSupport.windowFocusedConnection = HUB.trackConnection(
-UserInputService.WindowFocused:Connect(function()
-EngineCore.windowFocused = true EngineCore.focusRefreshToken += 1
-EngineCore.suspend2DArrowsUntil = os.clock() + 0.05 local token =
-EngineCore.focusRefreshToken task.spawn(function()
-EngineCore.refreshBoardEffectsAfterWindowFocus(token) end) end))
+    UserInputService.WindowFocused:Connect(function()
+        EngineCore.windowFocused = true
+        EngineCore.focusRefreshToken += 1
+        EngineCore.suspend2DArrowsUntil = os.clock() + 0.05
+        local token = EngineCore.focusRefreshToken
+        task.spawn(function()
+            EngineCore.refreshBoardEffectsAfterWindowFocus(token)
+        end)
+    end)
+)
 
 MobileSupport.suggestionWatchActive = false
 MobileSupport.suggestionResolved = true
@@ -10592,38 +13285,41 @@ MobileSupport.pendingBoardChangeHash = nil
 MobileSupport.pendingBoardChangeScans = 0
 MobileSupport.staleSuggestionWarningShown = false
 
-local function setStatus(text, color) footerStatus.Text = text
-footerStatus.TextColor3 = color or THEME.muted end
-
-function MobileSupport.clearSuggestionWatch()
-MobileSupport.suggestionWatchActive = false
-MobileSupport.suggestionResolved = true
-MobileSupport.suggestionTableIndex = nil
-MobileSupport.suggestionOriginalHash = nil
-MobileSupport.suggestionExpectedHashes = {}
-MobileSupport.pendingBoardChangeHash = nil
-MobileSupport.pendingBoardChangeScans = 0
-MobileSupport.staleSuggestionWarningShown = false
-
-    if searchInfo and searchInfo.book then
-        MobileSupport.bestBadge.Text = "BOOK MOVE"
-        MobileSupport.bestBadge.TextColor3 = THEME.accent2
-    else
-        MobileSupport.bestBadge.Text = EngineCore.eloSkill ~= "Full"
-            and ("ELO " .. string.upper(EngineCore.eloSkill))
-            or "BEST MOVE"
-        MobileSupport.bestBadge.TextColor3 = EngineCore.eloSkill ~= "Full"
-            and THEME.warning
-            or THEME.success
-    end
-
+local function setStatus(text, color)
+    MobileSupport.footerStatus.Text = text
+    MobileSupport.footerStatus.TextColor3 = color or THEME.muted
 end
 
-function MobileSupport.armSuggestionWatch() local candidate =
-lastCandidates[previewedCandidateIndex] if not lastBoard or not
-lastTableData or not candidate or not candidate.move then
-MobileSupport.clearSuggestionWatch() return end
+function MobileSupport.clearSuggestionWatch(keepBadge)
+    MobileSupport.suggestionWatchActive = false
+    MobileSupport.suggestionResolved = true
+    MobileSupport.suggestionTableIndex = nil
+    MobileSupport.suggestionOriginalHash = nil
+    MobileSupport.suggestionExpectedHashes = {}
+    MobileSupport.pendingBoardChangeHash = nil
+    MobileSupport.pendingBoardChangeScans = 0
+    if not keepBadge then
+        MobileSupport.staleSuggestionWarningShown = false
+        if lastSearchInfo and lastSearchInfo.book then
+            MobileSupport.bestBadge.Text = "BOOK MOVE"
+            MobileSupport.bestBadge.TextColor3 = THEME.accent2
+        else
+            MobileSupport.bestBadge.Text = EngineCore.eloSkill ~= "Full"
+                and ("ELO " .. string.upper(EngineCore.eloSkill))
+                or "BEST MOVE"
+            MobileSupport.bestBadge.TextColor3 = EngineCore.eloSkill ~= "Full"
+                and THEME.warning
+                or THEME.success
+        end
+    end
+end
 
+function MobileSupport.armSuggestionWatch()
+    local candidate = lastCandidates[previewedCandidateIndex]
+    if not lastBoard or not lastTableData or not candidate or not candidate.move then
+        MobileSupport.clearSuggestionWatch()
+        return
+    end
     MobileSupport.suggestionWatchActive = true
     MobileSupport.suggestionResolved = false
     MobileSupport.suggestionTableIndex = lastTableData.index
@@ -10643,23 +13339,24 @@ MobileSupport.clearSuggestionWatch() return end
         local replyBoard = reply._nextBoard or applyMove(suggestedBoard, reply)
         MobileSupport.suggestionExpectedHashes[boardHash(replyBoard, "white")] = true
     end
-
 end
 
-function MobileSupport.checkSuggestionBoardChange(board, tableData) if
-not MobileSupport.suggestionWatchActive or
-MobileSupport.suggestionResolved or
-MobileSupport.staleSuggestionWarningShown or not board or not tableData
-or tableData.index ~= MobileSupport.suggestionTableIndex then return end
+function MobileSupport.checkSuggestionBoardChange(board, tableData)
+    if not MobileSupport.suggestionWatchActive
+        or MobileSupport.suggestionResolved
+        or MobileSupport.staleSuggestionWarningShown
+        or not board
+        or not tableData
+        or tableData.index ~= MobileSupport.suggestionTableIndex then
+        return
+    end
 
     local currentHash = boardHash(board, "white")
-
     if currentHash == MobileSupport.suggestionOriginalHash then
         MobileSupport.pendingBoardChangeHash = nil
         MobileSupport.pendingBoardChangeScans = 0
         return
     end
-
     if MobileSupport.suggestionExpectedHashes[currentHash] then
         MobileSupport.suggestionResolved = true
         MobileSupport.pendingBoardChangeHash = nil
@@ -10682,53 +13379,42 @@ or tableData.index ~= MobileSupport.suggestionTableIndex then return end
     MobileSupport.suggestionResolved = true
     MobileSupport.bestBadge.Text = "BOARD CHANGED"
     MobileSupport.bestBadge.TextColor3 = THEME.danger
-    setStatus(
-        "Warning: the board changed before the suggested move was played. Analyze again.",
-        THEME.warning
-    )
-
+    setStatus("Warning: the board changed before the suggested move was played. Analyze again.", THEME.warning)
 end
 
-local function formatScore(score) if math.abs(score) >= MATE_SCORE - 100
-then return score > 0 and "WHITE MATE" or "BLACK MATE" end
-
+local function formatScore(score)
+    if math.abs(score) >= MATE_SCORE - 100 then
+        return score > 0 and "WHITE MATE" or "BLACK MATE"
+    end
     if math.abs(score) < 5 then
         return "EQUAL"
     end
-
     if score > 0 then
         return "WHITE +" .. string.format("%.2f", score / 100)
     end
-
     return "BLACK +" .. string.format("%.2f", math.abs(score) / 100)
-
 end
 
-local function scoreForSelectedSide(score) return selectedSide ==
-"white" and score or -score end
+local function scoreForSelectedSide(score)
+    return selectedSide == "white" and score or -score
+end
 
-local function candidateTag(candidate, bestCandidate) if candidate and
-candidate.book then return "BOOK" end
-
+local function candidateTag(candidate, bestCandidate)
+    if candidate and candidate.book then
+        return "BOOK"
+    end
     if candidate and candidate.eloPrimary then
         return "ELO PICK"
     end
-
     if candidate and candidate.fullStrengthBest then
         return "FULL BEST"
     end
-
     if not bestCandidate then
         return "CHOICE"
     end
-
-    local loss
-    if selectedSide == "white" then
-        loss = bestCandidate.score - candidate.score
-    else
-        loss = candidate.score - bestCandidate.score
-    end
-
+    local loss = selectedSide == "white"
+        and (bestCandidate.score - candidate.score)
+        or (candidate.score - bestCandidate.score)
     if loss <= 20 then
         return "BEST"
     elseif loss <= 75 then
@@ -10737,56 +13423,78 @@ candidate.book then return "BOOK" end
         return "PLAYABLE"
     end
     return "RISKY"
-
 end
 
-local function setEvaluationBar(score) local ratio = math.clamp(0.5 +
-score / 2200, 0.05, 0.95)
-
+local function setEvaluationBar(score)
+    local ratio = math.clamp(0.5 + score / 2200, 0.05, 0.95)
     TweenService:Create(
-        whiteEvaluationFill,
+        MobileSupport.whiteEvaluationFill,
         TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
         {
             Position = UDim2.fromScale(1 - ratio, 0),
             Size = UDim2.fromScale(ratio, 1),
         }
     ):Play()
-
     TweenService:Create(
-        evaluationMarker,
+        MobileSupport.evaluationMarker,
         TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
         { Position = UDim2.fromScale(1 - ratio, 0) }
     ):Play()
-
-    evaluationText.Text = formatScore(score)
-
+    MobileSupport.evaluationText.Text = formatScore(score)
+    if MobileSupport.winPctLabel and EngineCore.ReviewSystem then
+        local wPct = math.floor(EngineCore.ReviewSystem.winPct(score) + 0.5)
+        MobileSupport.winPctLabel.Text = string.format("W %d%% | B %d%%", wPct, 100 - wPct)
+    end
+    if EngineCore.DockedEvalBar then
+        EngineCore.DockedEvalBar.update(score)
+    end
 end
 
-local function updateSideButtons() local white = selectedSide == "white"
+function MobileSupport.updateHeaderPills()
+    local pills = MobileSupport.headerPills
+    if not pills then
+        return
+    end
+    local fpMode = EngineCore.FairPlay and EngineCore.FairPlay.mode or "Off"
+    pills.fp.Text = "  FP: " .. string.upper(fpMode) .. "  "
+    pills.fp.BackgroundColor3 = fpMode == "Off" and Color3.fromRGB(34, 38, 52)
+        or (fpMode == "Balanced" and Color3.fromRGB(34, 62, 104) or Color3.fromRGB(92, 68, 28))
+    pills.fp.TextColor3 = fpMode == "Off" and THEME.muted or THEME.text
 
-    sideButton.Text = white and "SIDE: WHITE" or "SIDE: BLACK"
-    sideButton.BackgroundColor3 = white
+    local liveOn = EngineCore.ReviewSystem and EngineCore.ReviewSystem.liveEnabled ~= false
+    pills.live.Text = liveOn and "  LIVE: ON  " or "  LIVE: OFF  "
+    pills.live.BackgroundColor3 = liveOn and Color3.fromRGB(28, 72, 56) or Color3.fromRGB(48, 38, 44)
+    pills.live.TextColor3 = liveOn and THEME.success or THEME.muted
+
+    pills.engine.Text = "  " .. string.upper(engineMode) .. " • " .. string.upper(EngineCore.enginePreference or "Normal") .. "  "
+end
+
+local function updateSideButtons()
+    local white = selectedSide == "white"
+    MobileSupport.sideButton.Text = white and "SIDE: WHITE" or "SIDE: BLACK"
+    MobileSupport.sideButton.BackgroundColor3 = white
         and Color3.fromRGB(196, 200, 216)
         or Color3.fromRGB(44, 48, 62)
-    sideButton.TextColor3 = white
+    MobileSupport.sideButton.TextColor3 = white
         and Color3.fromRGB(31, 35, 48)
         or THEME.text
 
-    settingsSideButton.Text = white
+    MobileSupport.settingsSideButton.Text = white
         and "PLAYING COLOR: WHITE"
         or "PLAYING COLOR: BLACK"
-    settingsSideButton.BackgroundColor3 = sideButton.BackgroundColor3
-    settingsSideButton.TextColor3 = sideButton.TextColor3
-
+    MobileSupport.settingsSideButton.BackgroundColor3 = MobileSupport.sideButton.BackgroundColor3
+    MobileSupport.settingsSideButton.TextColor3 = MobileSupport.sideButton.TextColor3
 end
 
-local function updateModeButtons() modeButton.Text = "MODE:" ..
-string.upper(engineMode) settingsModeButton.Text = "MODE:" ..
-string.upper(engineMode) end
+local function updateModeButtons()
+    MobileSupport.modeButton.Text = "MODE: " .. string.upper(engineMode)
+    MobileSupport.settingsModeButton.Text = "MODE: " .. string.upper(engineMode)
+    MobileSupport.updateHeaderPills()
+end
 
 local function updateEnginePreferenceButton()
     local style = EngineCore.enginePreference
-    local button = settingsPanel.EngineSwitch
+    local button = MobileSupport.settingsPanel.EngineSwitch
     button.Text = "STYLE: " .. string.upper(style)
     button.TextScaled = true
     if not button:FindFirstChildOfClass("UITextSizeConstraint") then
@@ -10808,76 +13516,248 @@ local function updateEnginePreferenceButton()
     else
         button.BackgroundColor3 = THEME.accent
     end
+    MobileSupport.updateHeaderPills()
 end
 
-local function updateEloSkillButton() local skill = EngineCore.eloSkill
-or "Full" settingsPanel.EloSkillSwitch.Text = "ELO SKILL:" ..
-string.upper(skill)
-
+local function updateEloSkillButton()
+    local skill = EngineCore.eloSkill or "Full"
+    MobileSupport.settingsPanel.EloSkillSwitch.Text = "ELO SKILL: " .. string.upper(skill)
     if skill == "Full" then
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.success
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.success
     elseif skill == "Expert" or skill == "Advanced" then
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent2
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent2
     elseif skill == "Intermediate" then
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent
     else
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.warning
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.warning
     end
-
 end
 
-local function updateAutoButtons() autoButton.Text = autoEnabled and
-"AUTO: ON" or "AUTO: OFF" autoButton.BackgroundColor3 = autoEnabled and
-THEME.success or THEME.surface2
-
-    settingsAutoButton.Text = autoEnabled
-        and "AUTO: ON"
-        or "AUTO: OFF"
-    settingsAutoButton.BackgroundColor3 = autoButton.BackgroundColor3
-
+local function updateAutoButtons()
+    MobileSupport.autoButton.Text = autoEnabled and "AUTO: ON" or "AUTO: OFF"
+    MobileSupport.autoButton.BackgroundColor3 = autoEnabled and THEME.success or THEME.surface2
+    MobileSupport.settingsAutoButton.Text = autoEnabled and "AUTO: ON" or "AUTO: OFF"
+    MobileSupport.settingsAutoButton.BackgroundColor3 = MobileSupport.autoButton.BackgroundColor3
 end
 
-local function updateAIButton() aiButton.Text = aiEnabled and "AI: ON"
-or "AI: OFF" aiButton.BackgroundColor3 = aiEnabled and THEME.success or
-THEME.danger end
+local function updateAIButton()
+    MobileSupport.aiButton.Text = aiEnabled and "AI: ON" or "AI: OFF"
+    MobileSupport.aiButton.BackgroundColor3 = aiEnabled and THEME.success or THEME.danger
+end
 
-local function updateEffectButtons() highlightButton.Text =
-highlightsEnabled and "SQUARE HIGHLIGHTS: ON" or "SQUARE HIGHLIGHTS: OFF" highlightButton.BackgroundColor3 = highlightsEnabled and
-THEME.success or THEME.surface2
+local function updateEffectButtons()
+    MobileSupport.highlightButton.Text = highlightsEnabled and "SQUARE HIGHLIGHTS: ON" or "SQUARE HIGHLIGHTS: OFF"
+    MobileSupport.highlightButton.BackgroundColor3 = highlightsEnabled and THEME.success or THEME.surface2
 
-    arrowButton.Text = arrowEnabled and "MOVE ARROW: ON" or "MOVE ARROW: OFF"
-    arrowButton.BackgroundColor3 = arrowEnabled and THEME.success or THEME.surface2
+    MobileSupport.arrowButton.Text = arrowEnabled and "MOVE ARROW: ON" or "MOVE ARROW: OFF"
+    MobileSupport.arrowButton.BackgroundColor3 = arrowEnabled and THEME.success or THEME.surface2
 
-    settingsPanel.RankedArrowSwitch.Text = EngineCore.multiArrowEnabled
+    MobileSupport.settingsPanel.RankedArrowSwitch.Text = EngineCore.multiArrowEnabled
         and "TOP 3 ARROWS: ON"
         or "TOP 3 ARROWS: OFF"
-    settingsPanel.RankedArrowSwitch.BackgroundColor3 = EngineCore.multiArrowEnabled
+    MobileSupport.settingsPanel.RankedArrowSwitch.BackgroundColor3 = EngineCore.multiArrowEnabled
         and THEME.success
         or THEME.surface2
-
 end
 
-local function selectTab(tabName) activeTab = tabName
+local function refreshReviewUi()
+    local ui = MobileSupport.reviewUi
+    local rs = EngineCore.ReviewSystem
+    if not ui or not rs then
+        return
+    end
+    ui.startBtn.Text = rs.reviewing and "STOP REVIEW" or "REVIEW GAME"
+    ui.startBtn.BackgroundColor3 = rs.reviewing and THEME.danger or THEME.accent
+    ui.srcBtn.Text = "ENGINE: " .. rs.sourceDisplayLabel()
+    ui.srcBtn.BackgroundColor3 = rs.sourceMode == "Local" and THEME.surface3 or THEME.accent2
+    if ui.liveBtn then
+        ui.liveBtn.Text = rs.liveEnabled and "LIVE: ON" or "LIVE: OFF"
+        ui.liveBtn.BackgroundColor3 = rs.liveEnabled and THEME.success or THEME.surface2
+    end
+    ui.statusLbl.Text = rs.progressText or "Ready"
 
-    analyzePage.Visible = tabName == "Analyze"
-    threatsPage.Visible = tabName == "Threats"
-    settingsPage.Visible = tabName == "Settings"
+    local sum = rs.summarise()
+    local wStr = sum.whiteAcc and string.format("%.1f%%", sum.whiteAcc) or "--%"
+    local bStr = sum.blackAcc and string.format("%.1f%%", sum.blackAcc) or "--%"
+    ui.accLbl.Text = string.format("White Accuracy: %s   •   Black Accuracy: %s", wStr, bStr)
+    local ca = sum.countsAll or {}
+    ui.countsLbl.Text = string.format(
+        "!! %d  •  ! %d  •  ★ %d  •  ?! %d  •  ? %d  •  ?? %d",
+        ca.brilliant or 0, ca.great or 0, (ca.best or 0) + (ca.excellent or 0),
+        ca.inaccuracy or 0, (ca.mistake or 0) + (ca.miss or 0), ca.blunder or 0
+    )
+
+    local total = #rs.moves
+    local ply = math.clamp(rs.viewPly or 0, 0, total)
+    ui.plyLbl.Text = string.format("Ply %d / %d", ply, total)
+
+    local rec = ply >= 1 and rs.plies[ply] or nil
+    if ply == 0 then
+        ui.moveTitle.Text = total > 0 and "Starting Position" or "No game loaded"
+        ui.clsPill.Text = "START"
+        ui.clsPill.BackgroundColor3 = THEME.surface2
+        ui.evalLbl.Text = "Eval: +0.00   •   Win% drop: 0.0%   •   Best: --"
+        ui.srcLine.Text = "Engine: " .. tostring(rs.backendUsed) .. "   •   Step with > or move list"
+    else
+        local san = (rec and rec.san) or rs.sans[ply] or rs.moves[ply] or "--"
+        local moveNum = math.floor((ply + 1) / 2)
+        local prefix = (ply % 2 == 1) and (tostring(moveNum) .. ". ") or (tostring(moveNum) .. "... ")
+        local clsName = rec and rec.cls or nil
+        local styleInfo = clsName and EngineCore.ReviewAnimator.CLS_STYLES[clsName] or nil
+        local sym = styleInfo and styleInfo.sym or ""
+        ui.moveTitle.Text = prefix .. san .. (sym ~= "" and ("  " .. sym) or "")
+        ui.clsPill.Text = styleInfo and string.upper(styleInfo.label) or "PENDING"
+        ui.clsPill.BackgroundColor3 = styleInfo and styleInfo.color or THEME.surface2
+        if rec then
+            local bestDisp = (rec.bestUci and #rec.bestUci >= 4) and (string.sub(rec.bestUci, 1, 2) .. "->" .. string.sub(rec.bestUci, 3, 4)) or "--"
+            ui.evalLbl.Text = string.format(
+                "Eval: %s   •   Drop: %.1f%%   •   Best: %s",
+                rs.formatWhiteEval(rec.evalAfter or 0),
+                rec.drop or 0,
+                bestDisp
+            )
+            local fenAfterBoard = rs.fens[ply + 1] and EngineCore.fenToBoardState(rs.fens[ply + 1]) or nil
+            local opName = fenAfterBoard and detectOpening(fenAfterBoard, (ply % 2 == 1) and "black" or "white") or "--"
+            ui.srcLine.Text = "Engine: " .. tostring(rec.source or rs.backendUsed) .. "   •   " .. tostring(opName)
+        else
+            ui.evalLbl.Text = rs.reviewing and "Evaluating move..." or "Press REVIEW GAME to evaluate"
+            ui.srcLine.Text = "Move " .. tostring(ply) .. " of " .. tostring(total)
+        end
+    end
+
+    local keyParts = { tostring(total), tostring(#rs.plies), tostring(rs.gameId or "") }
+    local rowCacheKey = table.concat(keyParts, "|")
+    if ui.rowCacheKey ~= rowCacheKey then
+        ui.rowCacheKey = rowCacheKey
+        for _, child in ipairs(ui.movesScroll:GetChildren()) do
+            if child:IsA("TextButton") then
+                child:Destroy()
+            end
+        end
+        for i = 1, total do
+            local r = rs.plies[i]
+            local sInfo = r and EngineCore.ReviewAnimator.CLS_STYLES[r.cls] or nil
+            local mNum = math.floor((i + 1) / 2)
+            local mPref = (i % 2 == 1) and (tostring(mNum) .. ". ") or (tostring(mNum) .. "... ")
+            local mSan = (r and r.san) or rs.sans[i] or rs.moves[i] or "--"
+            local tag = sInfo and (" [" .. sInfo.short .. (sInfo.sym ~= "" and (" " .. sInfo.sym) or "") .. "]") or " [pending]"
+            local ev = r and ("   " .. rs.formatWhiteEval(r.evalAfter or 0)) or ""
+            local rowBtn = createButton(
+                ui.movesScroll,
+                "ReviewMove_" .. tostring(i),
+                " " .. mPref .. mSan .. tag .. ev,
+                UDim2.fromOffset(0, 0),
+                UDim2.new(1, -6, 0, 26),
+                (i == ply) and THEME.accent or THEME.surface2
+            )
+            rowBtn.LayoutOrder = i
+            rowBtn.TextSize = 11
+            rowBtn.TextXAlignment = Enum.TextXAlignment.Left
+            local normalTextColor = THEME.text
+            if sInfo and r and (r.cls == "brilliant" or r.cls == "great" or r.cls == "blunder" or r.cls == "mistake") then
+                normalTextColor = sInfo.color
+            end
+            rowBtn:SetAttribute("NormalColor", normalTextColor)
+            rowBtn.TextColor3 = (i == ply) and THEME.text or normalTextColor
+            rowBtn.Activated:Connect(function()
+                rs.stepToPly(i)
+            end)
+        end
+    else
+        for _, child in ipairs(ui.movesScroll:GetChildren()) do
+            if child:IsA("TextButton") then
+                local idx = tonumber(string.match(child.Name, "^ReviewMove_(%d+)$"))
+                if idx then
+                    child.BackgroundColor3 = (idx == ply) and THEME.accent or THEME.surface2
+                    child.TextColor3 = (idx == ply) and THEME.text or (child:GetAttribute("NormalColor") or THEME.text)
+                end
+            end
+        end
+    end
+end
+EngineCore.ReviewSystem.onUiRefresh = refreshReviewUi
+EngineCore.ReviewSystem.onLiveUiRefresh = function()
+    local hud = MobileSupport.liveHud
+    local rs = EngineCore.ReviewSystem
+    if not hud or not rs then
+        return
+    end
+    if not rs.liveEnabled then
+        hud.badge.Text = "OFF"
+        hud.badge.BackgroundColor3 = THEME.surface3
+        hud.info.Text = "Live Review is paused (enable in REVIEW or SETTINGS)."
+    else
+        local rec = rs.liveLastRec
+        local sty = rec and EngineCore.ReviewAnimator and EngineCore.ReviewAnimator.CLS_STYLES[rec.cls] or nil
+        hud.badge.Text = (sty and sty.sym ~= "" and sty.sym) or (sty and string.upper(sty.short) or "LIVE")
+        hud.badge.BackgroundColor3 = (sty and sty.color) or THEME.accent2
+        hud.info.Text = rs.liveStatusText or "Live Review: waiting for moves..."
+    end
+    MobileSupport.updateHeaderPills()
+end
+
+local function selectTab(tabName)
+    local previousTab = activeTab
+    activeTab = tabName
+    MobileSupport.activeTab = tabName
+    MobileSupport.analyzePage.Visible = tabName == "Analyze"
+    MobileSupport.threatsPage.Visible = tabName == "Threats"
+    MobileSupport.reviewPage.Visible = tabName == "Review"
+    MobileSupport.settingsPage.Visible = tabName == "Settings"
     updateContentScrolling(true)
 
-    analyzeTab.BackgroundColor3 = tabName == "Analyze" and THEME.accent or THEME.surface2
-    threatsTab.BackgroundColor3 = tabName == "Threats" and THEME.accent or THEME.surface2
-    settingsTab.BackgroundColor3 = tabName == "Settings" and THEME.accent or THEME.surface2
+    MobileSupport.analyzeTab.BackgroundColor3 = tabName == "Analyze" and THEME.accent or THEME.surface2
+    MobileSupport.threatsTab.BackgroundColor3 = tabName == "Threats" and THEME.accent or THEME.surface2
+    MobileSupport.reviewTab.BackgroundColor3 = tabName == "Review" and THEME.accent or THEME.surface2
+    MobileSupport.settingsTab.BackgroundColor3 = tabName == "Settings" and THEME.accent or THEME.surface2
 
+    if tabName == "Review" then
+        EngineCore.ReviewSystem.active = true
+        EngineCore.ReviewSystem.clearLiveVisuals(false)
+        hideBoardEffects()
+        if not EngineCore.ReviewSystem.reviewing and #EngineCore.ReviewSystem.moves == 0 then
+            local g = EngineCore.ReviewSystem.resolveTargetGame(selectedSide)
+            if g and g.ucis and #g.ucis > 0 then
+                local fens, legal, sans = EngineCore.ReviewSystem.buildPositions(g.startFen, g.ucis, g.sans)
+                if fens and #fens >= 2 then
+                    EngineCore.ReviewSystem.gameId = g.id
+                    EngineCore.ReviewSystem.startFen = g.startFen
+                    EngineCore.ReviewSystem.myColor = g.myColor or 1
+                    EngineCore.ReviewSystem.moves = {}
+                    for i = 1, #sans do
+                        EngineCore.ReviewSystem.moves[i] = string.lower(g.ucis[i])
+                    end
+                    EngineCore.ReviewSystem.fens = fens
+                    EngineCore.ReviewSystem.legalCounts = legal
+                    EngineCore.ReviewSystem.sans = sans
+                    EngineCore.ReviewSystem.plies = {}
+                    EngineCore.ReviewSystem.viewPly = #EngineCore.ReviewSystem.moves
+                    EngineCore.ReviewSystem.progressText = string.format("Loaded %d moves — press REVIEW GAME.", #sans)
+                end
+            end
+        end
+        refreshReviewUi()
+        EngineCore.ReviewSystem.syncBoardForCurrentPly()
+    elseif previousTab == "Review" then
+        EngineCore.ReviewSystem.active = false
+        EngineCore.ReviewAnimator.clearBoardVisuals()
+        if lastCandidates[previewedCandidateIndex] and lastTableData then
+            showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
+            EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+        elseif EngineCore.premove.move and lastTableData then
+            EngineCore.refreshPremoveArrow()
+        end
+        EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
+    end
 end
 
 local function setMenuVisible(visible)
-
-    visibilityAnimationId += 1
-    local animationId = visibilityAnimationId
+    MobileSupport.visibilityAnimationId += 1
+    local animationId = MobileSupport.visibilityAnimationId
     menuVisible = visible
 
     if visible then
-        launcherButton.Visible = false
+        MobileSupport.launcherButton.Visible = false
         mainFrame.Visible = true
         menuScale.Scale = math.max(0.5, MobileSupport.menuTargetScale - 0.08)
 
@@ -10894,26 +13774,30 @@ local function setMenuVisible(visible)
         ):Play()
 
         task.delay(0.14, function()
-            if animationId ~= visibilityAnimationId then
+            if not HUB.alive() or animationId ~= MobileSupport.visibilityAnimationId then
                 return
             end
             mainFrame.Visible = false
-            launcherButton.Visible = true
+            MobileSupport.launcherButton.Visible = true
         end)
     end
-
 end
 
 local clearMoveRows
 
-task.defer(function() setMenuVisible(true) end)
+task.defer(function()
+    if HUB.alive() then
+        setMenuVisible(true)
+    end
+end)
 
-local function setCollapsed(value) collapsed = value
+local function setCollapsed(value)
+    collapsed = value
 
     if value then
         tabBar.Visible = false
         contentHolder.Visible = false
-        footerStatus.Visible = false
+        MobileSupport.footerStatus.Visible = false
         mainFrame.CopyLinkButton.Visible = false
 
         local copyBox = mainFrame:FindFirstChild("CopyLinkBox")
@@ -10921,7 +13805,7 @@ local function setCollapsed(value) collapsed = value
             copyBox.Visible = false
         end
 
-        minimizeButton.Text = "+"
+        MobileSupport.minimizeButton.Text = "+"
 
         TweenService:Create(
             mainFrame,
@@ -10929,25 +13813,23 @@ local function setCollapsed(value) collapsed = value
             { Size = UDim2.fromOffset(MobileSupport.BASE_MENU_WIDTH, MobileSupport.COLLAPSED_MENU_HEIGHT) }
         ):Play()
     else
-        minimizeButton.Text = "—"
+        MobileSupport.minimizeButton.Text = "—"
 
-        local tween = TweenService:Create(
+        TweenService:Create(
             mainFrame,
             TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
             { Size = UDim2.fromOffset(MobileSupport.BASE_MENU_WIDTH, MobileSupport.expandedFrameHeight) }
-        )
-        tween:Play()
+        ):Play()
 
         task.delay(0.12, function()
-            if not collapsed then
+            if HUB.alive() and not collapsed then
                 tabBar.Visible = true
                 contentHolder.Visible = true
-                footerStatus.Visible = true
+                MobileSupport.footerStatus.Visible = true
                 mainFrame.CopyLinkButton.Visible = true
             end
         end)
     end
-
 end
 
 MobileSupport.desiredMenuPosition = Vector2.new(35, 75)
@@ -10957,29 +13839,29 @@ MobileSupport.dragInput = nil
 MobileSupport.dragStartPosition = nil
 MobileSupport.menuStartPosition = nil
 
-local function getViewportSize() local camera = Workspace.CurrentCamera
-return camera and camera.ViewportSize or Vector2.new(1280, 720) end
-
-function MobileSupport.displayedMenuHeight() return collapsed and
-MobileSupport.COLLAPSED_MENU_HEIGHT or MobileSupport.expandedFrameHeight
+local function getViewportSize()
+    local camera = Workspace.CurrentCamera
+    return camera and camera.ViewportSize or Vector2.new(1280, 720)
 end
 
-local function clampMenuPosition(position) local viewport =
-getViewportSize() local width = MobileSupport.BASE_MENU_WIDTH *
-MobileSupport.menuTargetScale local height =
-MobileSupport.displayedMenuHeight() * MobileSupport.menuTargetScale
+function MobileSupport.displayedMenuHeight()
+    return collapsed and MobileSupport.COLLAPSED_MENU_HEIGHT or MobileSupport.expandedFrameHeight
+end
 
+local function clampMenuPosition(position)
+    local viewport = getViewportSize()
+    local width = MobileSupport.BASE_MENU_WIDTH * MobileSupport.menuTargetScale
+    local height = MobileSupport.displayedMenuHeight() * MobileSupport.menuTargetScale
     return Vector2.new(
         math.clamp(position.X, 8, math.max(8, viewport.X - width - 8)),
         math.clamp(position.Y, 8, math.max(8, viewport.Y - height - 8))
     )
-
 end
 
-local function resetWindowPosition() local viewport = getViewportSize()
-local visibleWidth = MobileSupport.BASE_MENU_WIDTH *
-MobileSupport.menuTargetScale local visibleHeight =
-MobileSupport.displayedMenuHeight() * MobileSupport.menuTargetScale
+local function resetWindowPosition()
+    local viewport = getViewportSize()
+    local visibleWidth = MobileSupport.BASE_MENU_WIDTH * MobileSupport.menuTargetScale
+    local visibleHeight = MobileSupport.displayedMenuHeight() * MobileSupport.menuTargetScale
 
     if UserInputService.TouchEnabled then
         MobileSupport.desiredMenuPosition = clampMenuPosition(Vector2.new(
@@ -10994,14 +13876,20 @@ MobileSupport.displayedMenuHeight() * MobileSupport.menuTargetScale
     end
 
     MobileSupport.currentMenuPosition = MobileSupport.desiredMenuPosition
-
+    mainFrame.Position = UDim2.fromOffset(
+        math.floor(MobileSupport.currentMenuPosition.X + 0.5),
+        math.floor(MobileSupport.currentMenuPosition.Y + 0.5)
+    )
 end
 
-function MobileSupport.updateResponsiveLayout(recenter) local viewport =
-getViewportSize() local horizontalScale = (viewport.X - 16) /
-MobileSupport.BASE_MENU_WIDTH MobileSupport.menuTargetScale =
-math.clamp( math.min(MobileSupport.BASE_MENU_SCALE, horizontalScale),
-0.52, MobileSupport.BASE_MENU_SCALE )
+function MobileSupport.updateResponsiveLayout(recenter)
+    local viewport = getViewportSize()
+    local horizontalScale = (viewport.X - 16) / MobileSupport.BASE_MENU_WIDTH
+    MobileSupport.menuTargetScale = math.clamp(
+        math.min(MobileSupport.BASE_MENU_SCALE, horizontalScale),
+        0.52,
+        MobileSupport.BASE_MENU_SCALE
+    )
 
     local availableLogicalHeight = (viewport.Y - 16) / MobileSupport.menuTargetScale
     MobileSupport.expandedFrameHeight = math.floor(math.clamp(
@@ -11016,7 +13904,7 @@ math.clamp( math.min(MobileSupport.BASE_MENU_SCALE, horizontalScale),
     local contentHeight = math.max(174, MobileSupport.expandedFrameHeight - 166)
     contentHolder.Size = UDim2.new(1, -28, 0, contentHeight)
     updateContentScrolling(false)
-    footerStatus.Position = UDim2.fromOffset(16, MobileSupport.expandedFrameHeight - 44)
+    MobileSupport.footerStatus.Position = UDim2.fromOffset(16, MobileSupport.expandedFrameHeight - 44)
     mainFrame.CopyLinkButton.Position = UDim2.new(1, -128, 0, MobileSupport.expandedFrameHeight - 44)
 
     local copyBox = mainFrame:FindFirstChild("CopyLinkBox")
@@ -11025,11 +13913,11 @@ math.clamp( math.min(MobileSupport.BASE_MENU_SCALE, horizontalScale),
     end
 
     if UserInputService.TouchEnabled then
-        launcherButton.Size = UDim2.fromOffset(58, 58)
-        launcherButton.Position = UDim2.new(1, -74, 1, -74)
+        MobileSupport.launcherButton.Size = UDim2.fromOffset(58, 58)
+        MobileSupport.launcherButton.Position = UDim2.new(1, -74, 1, -74)
     else
-        launcherButton.Size = UDim2.fromOffset(52, 52)
-        launcherButton.Position = UDim2.new(1, -70, 1, -70)
+        MobileSupport.launcherButton.Size = UDim2.fromOffset(52, 52)
+        MobileSupport.launcherButton.Position = UDim2.new(1, -70, 1, -70)
     end
 
     if mainFrame.Visible then
@@ -11041,71 +13929,99 @@ math.clamp( math.min(MobileSupport.BASE_MENU_SCALE, horizontalScale),
     else
         MobileSupport.desiredMenuPosition = clampMenuPosition(MobileSupport.desiredMenuPosition)
         MobileSupport.currentMenuPosition = clampMenuPosition(MobileSupport.currentMenuPosition)
+        mainFrame.Position = UDim2.fromOffset(
+            math.floor(MobileSupport.currentMenuPosition.X + 0.5),
+            math.floor(MobileSupport.currentMenuPosition.Y + 0.5)
+        )
     end
-
 end
 
-function MobileSupport.connectResponsiveViewport() if
-MobileSupport.responsiveViewportConnection then
-MobileSupport.responsiveViewportConnection:Disconnect()
-MobileSupport.responsiveViewportConnection = nil end
+function MobileSupport.connectResponsiveViewport()
+    if MobileSupport.responsiveViewportConnection then
+        MobileSupport.responsiveViewportConnection:Disconnect()
+        MobileSupport.responsiveViewportConnection = nil
+    end
 
     local camera = Workspace.CurrentCamera
     if camera then
-        MobileSupport.responsiveViewportConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-            MobileSupport.updateResponsiveLayout(true)
-        end)
+        MobileSupport.responsiveViewportConnection = HUB.trackConnection(
+            camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                MobileSupport.updateResponsiveLayout(true)
+            end)
+        )
     end
 
     MobileSupport.updateResponsiveLayout(true)
-
 end
 
 HUB.trackConnection(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(MobileSupport.connectResponsiveViewport))
-task.defer(MobileSupport.connectResponsiveViewport)
+task.defer(function()
+    if HUB.alive() then
+        MobileSupport.connectResponsiveViewport()
+    end
+end)
 
-header.InputBegan:Connect(function(input) if input.UserInputType ==
-Enum.UserInputType.MouseButton1 or input.UserInputType ==
-Enum.UserInputType.Touch then MobileSupport.dragging = true MobileSupport.dragInput = input
-MobileSupport.dragStartPosition = input.Position MobileSupport.menuStartPosition =
-MobileSupport.desiredMenuPosition end end)
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        MobileSupport.dragging = true
+        MobileSupport.dragInput = input
+        MobileSupport.dragStartPosition = input.Position
+        MobileSupport.menuStartPosition = MobileSupport.desiredMenuPosition
+    end
+end)
 
-header.InputChanged:Connect(function(input) if input.UserInputType ==
-Enum.UserInputType.MouseMovement or input.UserInputType ==
-Enum.UserInputType.Touch then MobileSupport.dragInput = input end end)
+header.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        MobileSupport.dragInput = input
+    end
+end)
 
-HUB.trackConnection(UserInputService.InputChanged:Connect(function(input) if MobileSupport.dragging and
-input == MobileSupport.dragInput then local delta = input.Position - MobileSupport.dragStartPosition
-MobileSupport.desiredMenuPosition = clampMenuPosition( MobileSupport.menuStartPosition +
-Vector2.new(delta.X, delta.Y) ) end end))
+HUB.trackConnection(UserInputService.InputChanged:Connect(function(input)
+    if MobileSupport.dragging and input == MobileSupport.dragInput then
+        local delta = input.Position - MobileSupport.dragStartPosition
+        MobileSupport.desiredMenuPosition = clampMenuPosition(
+            MobileSupport.menuStartPosition + Vector2.new(delta.X, delta.Y)
+        )
+    end
+end))
 
-HUB.trackConnection(UserInputService.InputEnded:Connect(function(input) if
-input.UserInputType == Enum.UserInputType.MouseButton1 or
-input.UserInputType == Enum.UserInputType.Touch then MobileSupport.dragging = false
-MobileSupport.dragInput = nil end end))
+HUB.trackConnection(UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        MobileSupport.dragging = false
+        MobileSupport.dragInput = nil
+    end
+end))
 
-HUB.trackConnection(RunService.RenderStepped:Connect(function(deltaTime) local interpolation
-= math.clamp(deltaTime * 24, 0, 1) MobileSupport.currentMenuPosition =
-MobileSupport.currentMenuPosition:Lerp(MobileSupport.desiredMenuPosition, interpolation)
-mainFrame.Position = UDim2.fromOffset(
-math.floor(MobileSupport.currentMenuPosition.X + 0.5),
-math.floor(MobileSupport.currentMenuPosition.Y + 0.5) ) end))
+HUB.trackConnection(RunService.RenderStepped:Connect(function(deltaTime)
+    if not MobileSupport.dragging and (MobileSupport.desiredMenuPosition - MobileSupport.currentMenuPosition).Magnitude < 0.25 then
+        return
+    end
+    local interpolation = math.clamp(deltaTime * 24, 0, 1)
+    MobileSupport.currentMenuPosition = MobileSupport.currentMenuPosition:Lerp(MobileSupport.desiredMenuPosition, interpolation)
+    mainFrame.Position = UDim2.fromOffset(
+        math.floor(MobileSupport.currentMenuPosition.X + 0.5),
+        math.floor(MobileSupport.currentMenuPosition.Y + 0.5)
+    )
+end))
 
-clearMoveRows = function() for index, row in ipairs(moveRows) do
-row.Text = " " .. tostring(index) .. ". No move available"
-row.BackgroundColor3 = index == 1 and THEME.surface3 or THEME.surface2
-end end
-
-function MobileSupport.detectSideFrom2DBoard() local boardGui =
-PlayerGui:FindFirstChild("2DBoard") if not boardGui then return nil, nil
+clearMoveRows = function()
+    for index, row in ipairs(MobileSupport.moveRows) do
+        row.Text = " " .. tostring(index) .. ". No move available"
+        row.BackgroundColor3 = index == 1 and THEME.surface3 or THEME.surface2
+    end
 end
 
+function MobileSupport.detectSideFrom2DBoard()
+    local boardGui = PlayerGui:FindFirstChild("2DBoard")
+    if not boardGui then
+        return nil, nil
+    end
     if boardGui:IsA("LayerCollector") and not boardGui.Enabled then
         return nil, boardGui
     end
 
-    local a1 = boardGui:FindFirstChild("a1", true)
-    local a8 = boardGui:FindFirstChild("a8", true)
+    local a1 = find2DBoardSquare("a1") or boardGui:FindFirstChild("a1", true)
+    local a8 = find2DBoardSquare("a8") or boardGui:FindFirstChild("a8", true)
     if not a1 or not a8 or not a1:IsA("GuiObject") or not a8:IsA("GuiObject") then
         return nil, boardGui
     end
@@ -11121,12 +14037,13 @@ end
     end
 
     return verticalDifference > 0 and "white" or "black", boardGui
-
 end
 
-function MobileSupport.refreshDetectedSide(showStatus) local
-detectedSide, boardGui = MobileSupport.detectSideFrom2DBoard() if not
-detectedSide then return false end
+function MobileSupport.refreshDetectedSide(showStatus)
+    local detectedSide, boardGui = MobileSupport.detectSideFrom2DBoard()
+    if not detectedSide then
+        return false
+    end
 
     local newBoard = boardGui ~= MobileSupport.detectedSideBoardGui
     local orientationChanged = detectedSide ~= MobileSupport.lastDetectedSide
@@ -11146,77 +14063,65 @@ detectedSide then return false end
     clearMoveRows()
     hideBoardEffects()
 
-    bestMoveText.Text = "-- → --"
-    bestNotationText.Text = "--"
-    expectedReplyText.Text = "Expected reply: --"
+    MobileSupport.bestMoveText.Text = "-- → --"
+    MobileSupport.bestNotationText.Text = "--"
+    MobileSupport.expectedReplyText.Text = "Expected reply: --"
 
     if showStatus or not analyzing then
-        setStatus(
-            "Playing color auto-detected: " .. string.upper(selectedSide) .. ".",
-            THEME.success
-        )
+        setStatus("Playing color auto-detected: " .. string.upper(selectedSide) .. ".", THEME.success)
     end
 
     return sideChanged
-
 end
 
-local function updateThreatPage(board) local report = scanThreats(board,
-selectedSide)
-
-    checkStatusLabel.Text = report.inCheck
+local function updateThreatPage(board)
+    local report = scanThreats(board, selectedSide)
+    MobileSupport.checkStatusLabel.Text = report.inCheck
         and string.upper(selectedSide) .. " KING IS IN CHECK"
         or string.upper(selectedSide) .. " king is currently safe"
-    checkStatusLabel.TextColor3 = report.inCheck and THEME.danger or THEME.success
+    MobileSupport.checkStatusLabel.TextColor3 = report.inCheck and THEME.danger or THEME.success
 
-    hangingText.Text = summarizeThreatList(report.hanging, "No hanging pieces detected.")
-    attackedText.Text = summarizeThreatList(report.attacked, "No pieces are currently attacked.")
-    targetText.Text = summarizeThreatList(report.targets, "No valuable target is directly attacked.")
+    MobileSupport.hangingText.Text = summarizeThreatList(report.hanging, "No hanging pieces detected.")
+    MobileSupport.attackedText.Text = summarizeThreatList(report.attacked, "No pieces are currently attacked.")
+    MobileSupport.targetText.Text = summarizeThreatList(report.targets, "No valuable target is directly attacked.")
 
     if report.bestCapture then
-        bestCaptureText.Text = moveToDisplay(report.bestCapture)
-            .. "   ("
-            .. moveToNotation(board, report.bestCapture)
-            .. ")"
+        MobileSupport.bestCaptureText.Text = moveToDisplay(report.bestCapture)
+            .. "   (" .. moveToNotation(board, report.bestCapture) .. ")"
     else
-        bestCaptureText.Text = "No legal capture is available."
+        MobileSupport.bestCaptureText.Text = "No legal capture is available."
     end
-
 end
 
-local function previewCandidate(index) local candidate =
-lastCandidates[index] if not candidate or not lastTableData or not
-lastBoard then return end
-
+local function previewCandidate(index)
+    local candidate = lastCandidates[index]
+    if not candidate or not lastTableData or not lastBoard then
+        return
+    end
     previewedCandidateIndex = index
-
-    for rowIndex, row in ipairs(moveRows) do
+    for rowIndex, row in ipairs(MobileSupport.moveRows) do
         row.BackgroundColor3 = rowIndex == index and THEME.accent or THEME.surface2
     end
 
-    bestMoveText.Text = moveToDisplay(candidate.move)
-    bestNotationText.Text = moveToNotation(lastBoard, candidate.move)
+    MobileSupport.bestMoveText.Text = moveToDisplay(candidate.move)
+    MobileSupport.bestNotationText.Text = moveToNotation(lastBoard, candidate.move)
 
     if candidate.move.kingCapture then
-        expectedReplyText.Text = "Game-ending move: capture the enemy king"
+        MobileSupport.expectedReplyText.Text = "Game-ending move: capture the enemy king"
     elseif candidate.reply then
-        local nextBoard = applyMove(lastBoard, candidate.move)
-        expectedReplyText.Text = "Expected reply: "
+        local nextBoard = candidate.move._nextBoard or applyMove(lastBoard, candidate.move)
+        MobileSupport.expectedReplyText.Text = "Expected reply: "
             .. moveToDisplay(candidate.reply)
-            .. "  ("
-            .. moveToNotation(nextBoard, candidate.reply)
-            .. ")"
+            .. "  (" .. moveToNotation(nextBoard, candidate.reply) .. ")"
     else
-        expectedReplyText.Text = "Expected reply: not reached at this depth"
+        MobileSupport.expectedReplyText.Text = "Expected reply: not reached at this depth"
     end
 
     setEvaluationBar(candidate.score)
     showMoveEffects(lastTableData, candidate.move)
     EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
 
-    if lastSearchInfo
-        and not lastSearchInfo.thinking
-        and lastSearchInfo.visualPositionKey then
+    if lastSearchInfo and not lastSearchInfo.thinking and lastSearchInfo.visualPositionKey then
         EngineCore.committedVisualPositionKey = lastSearchInfo.visualPositionKey
         EngineCore.committedVisualMoveKey = EngineCore.moveKey(candidate.move)
     end
@@ -11232,7 +14137,6 @@ lastBoard then return end
     else
         MobileSupport.armSuggestionWatch()
     end
-
 end
 
 function EngineCore.refreshPremoveArrow()
@@ -11243,26 +14147,39 @@ function EngineCore.refreshPremoveArrow()
     EngineCore.showRankedMoveArrows(tableData, lastCandidates or {})
 end
 
-local function displayCandidates(board, tableData, candidates,
-searchInfo) lastBoard = board lastTableData = tableData lastCandidates =
-candidates lastSearchInfo = searchInfo EngineCore.fullCandidates = candidates
+local function displayCandidates(board, tableData, candidates, searchInfo)
+    lastBoard = board
+    lastTableData = tableData
+    lastCandidates = candidates
+    lastSearchInfo = searchInfo
+    EngineCore.fullCandidates = candidates
     EngineCore.openingTag = nil
     if searchInfo and not searchInfo.thinking then
         if searchInfo.gambit then
-            EngineCore.openingTag = { text = string.upper(searchInfo.gambit.name), uci = EngineCore.normalizeCastlingUci(board, selectedSide, searchInfo.gambit.uci), warm = true }
+            EngineCore.openingTag = {
+                text = string.upper(searchInfo.gambit.name),
+                uci = EngineCore.normalizeCastlingUci(board, selectedSide, searchInfo.gambit.uci),
+                warm = true,
+            }
         elseif searchInfo.opening and candidates[1] and candidates[1].move then
-            EngineCore.openingTag = { text = string.upper(searchInfo.opening), uci = EngineCore.normalizeCastlingUci(board, selectedSide, moveToCoordinates(candidates[1].move)), warm = false }
+            EngineCore.openingTag = {
+                text = string.upper(searchInfo.opening),
+                uci = EngineCore.normalizeCastlingUci(board, selectedSide, moveToCoordinates(candidates[1].move)),
+                warm = false,
+            }
         end
     end
-    if EngineCore.bestMoveOnly and #candidates > 1 then candidates = { candidates[1] } lastCandidates = candidates end
+    if EngineCore.bestMoveOnly and #candidates > 1 then
+        candidates = { candidates[1] }
+        lastCandidates = candidates
+    end
 
     clearMoveRows()
-
     if #candidates == 0 then
         MobileSupport.clearSuggestionWatch()
-        bestMoveText.Text = "-- → --"
-        bestNotationText.Text = "--"
-        expectedReplyText.Text = "Expected reply: --"
+        MobileSupport.bestMoveText.Text = "-- → --"
+        MobileSupport.bestNotationText.Text = "--"
+        MobileSupport.expectedReplyText.Text = "Expected reply: --"
         setEvaluationBar(0)
         hideBoardEffects()
         return
@@ -11284,7 +14201,7 @@ candidates lastSearchInfo = searchInfo EngineCore.fullCandidates = candidates
         local selectedEvaluation = scoreForSelectedSide(candidate.score) / 100
         local evaluationPrefix = selectedEvaluation > 0 and "+" or ""
 
-        moveRows[index].Text = string.format(
+        MobileSupport.moveRows[index].Text = string.format(
             "  %d.  %s   %-7s   %-8s   %s%.2f",
             index,
             moveToDisplay(candidate.move),
@@ -11296,29 +14213,20 @@ candidates lastSearchInfo = searchInfo EngineCore.fullCandidates = candidates
     end
 
     if thinking then
-        -- Live search updates should refresh the move list and evaluation only.
-        -- Rebuilding board highlights and arrows at every completed depth made
-        -- them flicker, briefly disappear, and jump between provisional moves.
         previewedCandidateIndex = 1
-
-        for rowIndex, row in ipairs(moveRows) do
+        for rowIndex, row in ipairs(MobileSupport.moveRows) do
             row.BackgroundColor3 = rowIndex == 1 and THEME.accent or THEME.surface2
         end
-
-        bestMoveText.Text = moveToDisplay(bestCandidate.move)
-        bestNotationText.Text = moveToNotation(board, bestCandidate.move)
-
+        MobileSupport.bestMoveText.Text = moveToDisplay(bestCandidate.move)
+        MobileSupport.bestNotationText.Text = moveToNotation(board, bestCandidate.move)
         if bestCandidate.reply then
-            local nextBoard = applyMove(board, bestCandidate.move)
-            expectedReplyText.Text = "Expected reply: "
+            local nextBoard = bestCandidate.move._nextBoard or applyMove(board, bestCandidate.move)
+            MobileSupport.expectedReplyText.Text = "Expected reply: "
                 .. moveToDisplay(bestCandidate.reply)
-                .. "  ("
-                .. moveToNotation(nextBoard, bestCandidate.reply)
-                .. ")"
+                .. "  (" .. moveToNotation(nextBoard, bestCandidate.reply) .. ")"
         else
-            expectedReplyText.Text = "Expected reply: still calculating"
+            MobileSupport.expectedReplyText.Text = "Expected reply: still calculating"
         end
-
         setEvaluationBar(bestCandidate.score)
         MobileSupport.clearSuggestionWatch()
         MobileSupport.bestBadge.Text = quick
@@ -11328,20 +14236,12 @@ candidates lastSearchInfo = searchInfo EngineCore.fullCandidates = candidates
         return
     end
 
-    -- Only finalized candidates replace the board highlights and ranked arrows.
-    -- Always publish the current verified #1 move. The previous implementation
-    -- preserved an older committed move whenever it was still somewhere in the
-    -- top three; that could make the display look "safe locked" on a weaker
-    -- line after a stronger re-analysis completed.
     local finalPreviewIndex = 1
     local visualPositionKey = searchInfo and searchInfo.visualPositionKey or nil
-
     previewCandidate(finalPreviewIndex)
     if visualPositionKey then
         EngineCore.committedVisualPositionKey = visualPositionKey
-        EngineCore.committedVisualMoveKey = EngineCore.moveKey(
-            candidates[finalPreviewIndex].move
-        )
+        EngineCore.committedVisualMoveKey = EngineCore.moveKey(candidates[finalPreviewIndex].move)
         EngineCore.committedVisualAt = os.clock()
     end
     MobileSupport.bestBadge.Text = EngineCore.eloSkill ~= "Full"
@@ -11351,30 +14251,31 @@ candidates lastSearchInfo = searchInfo EngineCore.fullCandidates = candidates
         and THEME.warning
         or THEME.success
 
-
     if EngineCore.recordAnalysis then
         pcall(EngineCore.recordAnalysis, board, selectedSide, EngineCore.fullCandidates or candidates, searchInfo, engineMode)
     end
     if EngineCore.afterFinalDisplay then
         pcall(EngineCore.afterFinalDisplay, board, tableData, candidates, searchInfo, selectedSide, engineMode)
     end
-
 end
-local function hasBothKings(board) return findKing(board, "white") ~=
-nil and findKing(board, "black") ~= nil end
 
-local function finishAnalysisButton(generation) if generation and
-generation ~= EngineCore.analysisGeneration then return end
+local function hasBothKings(board)
+    return findKing(board, "white") ~= nil and findKing(board, "black") ~= nil
+end
 
-    analyzeButton.Text = "ANALYZE NEAREST BOARD"
-    analyzeButton.Active = true
+local function finishAnalysisButton(generation)
+    if generation and generation ~= EngineCore.analysisGeneration then
+        return
+    end
+    MobileSupport.analyzeButton.Text = "ANALYZE NEAREST BOARD"
+    MobileSupport.analyzeButton.Active = true
     analyzing = false
-
 end
 
-local function runAnalysis(generation) if generation ~=
-EngineCore.analysisGeneration then return end
-
+local function runAnalysis(generation)
+    if generation ~= EngineCore.analysisGeneration then
+        return
+    end
     if not aiEnabled then
         setStatus("Turn AI back on before analyzing.", THEME.warning)
         finishAnalysisButton(generation)
@@ -11387,8 +14288,8 @@ EngineCore.analysisGeneration then return end
     local analysisMode = engineMode
     local analysisPreference = EngineCore.enginePreference
 
-    analyzeButton.Active = false
-    analyzeButton.Text = "READING BOARD..."
+    MobileSupport.analyzeButton.Active = false
+    MobileSupport.analyzeButton.Text = "READING BOARD..."
     setStatus("Finding the nearest chess table...", THEME.accent2)
 
     task.wait()
@@ -11404,7 +14305,6 @@ EngineCore.analysisGeneration then return end
     end
 
     local board, diagnostics = BoardTracker.readStableBoard(tableData, 6)
-
     if not board or not diagnostics or diagnostics.mappedPieces == 0 then
         setStatus("No pieces could be mapped to the nearest board.", THEME.danger)
         finishAnalysisButton(generation)
@@ -11414,8 +14314,7 @@ EngineCore.analysisGeneration then return end
     if diagnostics.valid == false or not hasBothKings(board) then
         setStatus(
             diagnostics.validationError
-                or ("Mapped " .. tostring(diagnostics.mappedPieces)
-                    .. " pieces, but the position failed validation."),
+                or ("Mapped " .. tostring(diagnostics.mappedPieces) .. " pieces, but the position failed validation."),
             THEME.danger
         )
         finishAnalysisButton(generation)
@@ -11423,38 +14322,22 @@ EngineCore.analysisGeneration then return end
     end
 
     if diagnostics.stable == false then
-        setStatus(
-            "Board is still moving — waiting for three identical live 2D scans.",
-            THEME.warning
-        )
+        setStatus("Board is still moving — waiting for identical live 2D scans.", THEME.warning)
         finishAnalysisButton(generation)
         return
     end
 
     local clockTurn = BoardTracker.sampleClockTurn(tableData)
-    BoardTracker.observeBoard(
-        board,
-        clockTurn,
-        tableData.model
-    )
+    BoardTracker.observeBoard(board, clockTurn, tableData.model)
 
     local detectedTurn = BoardTracker.getSideToMove(nil)
     local whiteInCheck = isKingInCheck(board, "white")
     local blackInCheck = isKingInCheck(board, "black")
     local preliminarySide = detectedTurn or selectedSide
-    local chessClubKingCaptures = BoardTracker.getChessClubKingCaptures(
-        board,
-        preliminarySide
-    )
+    local chessClubKingCaptures = BoardTracker.getChessClubKingCaptures(board, preliminarySide)
 
-    -- Clock text can lag by one update during fast play. When that happens,
-    -- also test the player's auto-detected color before allowing a stale clock
-    -- sample to hide an immediate king capture.
     if #chessClubKingCaptures == 0 and preliminarySide ~= selectedSide then
-        local selectedSideCaptures = BoardTracker.getChessClubKingCaptures(
-            board,
-            selectedSide
-        )
+        local selectedSideCaptures = BoardTracker.getChessClubKingCaptures(board, selectedSide)
         if #selectedSideCaptures > 0 then
             preliminarySide = selectedSide
             chessClubKingCaptures = selectedSideCaptures
@@ -11462,79 +14345,49 @@ EngineCore.analysisGeneration then return end
     end
 
     local chessClubCaptureAvailable = #chessClubKingCaptures > 0
-
-    -- Standard check-state validation remains active everywhere except the
-    -- exact Chess Club position where a direct king capture is available. The
-    -- exception is intentionally narrow so ordinary Stockfish analysis keeps
-    -- standard-chess legality and quality.
     if not chessClubCaptureAvailable then
         if whiteInCheck and blackInCheck then
-            setStatus(
-                "The live board is temporarily illegal — both kings appear in check.",
-                THEME.danger
-            )
+            setStatus("The live board is temporarily illegal — both kings appear in check.", THEME.danger)
             finishAnalysisButton(generation)
             return
         end
-
-        -- A checked king must be the side to move in standard chess.
-        local checkTurn = whiteInCheck and "white"
-            or (blackInCheck and "black" or nil)
+        local checkTurn = whiteInCheck and "white" or (blackInCheck and "black" or nil)
         if checkTurn then
             detectedTurn = checkTurn
             BoardTracker.confirmedTurn = checkTurn
-            BoardTracker.turnConfidence = math.max(
-                BoardTracker.turnConfidence or 0,
-                2
-            )
+            BoardTracker.turnConfidence = math.max(BoardTracker.turnConfidence or 0, 2)
         end
     end
 
-    if detectedTurn and detectedTurn ~= selectedSide
-        and not chessClubCaptureAvailable then
+    if detectedTurn and detectedTurn ~= selectedSide and not chessClubCaptureAvailable then
         setStatus(
             "Waiting for " .. string.upper(selectedSide)
-                .. " to move — the live position shows "
-                .. string.upper(detectedTurn) .. " to move.",
+                .. " to move — the live position shows " .. string.upper(detectedTurn) .. " to move.",
             THEME.warning
         )
         finishAnalysisButton(generation)
         return
     end
 
-    analysisSide = chessClubCaptureAvailable
-        and preliminarySide
-        or (detectedTurn or selectedSide)
-
-    -- Re-evaluate the direct-capture list if turn detection selected a
-    -- different side after the first clock sample.
+    analysisSide = chessClubCaptureAvailable and preliminarySide or (detectedTurn or selectedSide)
     if BoardTracker.chessClubKingCaptureCompatibility then
-        chessClubKingCaptures = BoardTracker.getChessClubKingCaptures(
-            board,
-            analysisSide
-        )
+        chessClubKingCaptures = BoardTracker.getChessClubKingCaptures(board, analysisSide)
         chessClubCaptureAvailable = #chessClubKingCaptures > 0
     end
 
-    -- At the start of a standard legal turn, the opponent's king cannot already
-    -- be in check. A direct Chess Club king capture is the one exception.
-    if not chessClubCaptureAvailable
-        and isKingInCheck(board, opposite(analysisSide)) then
-        setStatus(
-            "Turn/board mismatch detected — waiting for the live board to settle.",
-            THEME.warning
-        )
+    if not chessClubCaptureAvailable and isKingInCheck(board, opposite(analysisSide)) then
+        setStatus("Turn/board mismatch detected — waiting for the live board to settle.", THEME.warning)
         finishAnalysisButton(generation)
         return
     end
 
     local detectedFen = EngineCore.boardToFen(board, analysisSide)
-    screenGui:SetAttribute("Build", "CLAUDE5_1_GEMINI_CHESSCLUB")
+    screenGui:SetAttribute("Build", "CLAUDE6_GEMINI_CHESSCLUB")
     screenGui:SetAttribute("LastBoardSource", diagnostics.source or "unknown")
     screenGui:SetAttribute("LastDetectedFEN", detectedFen)
     screenGui:SetAttribute("LastMappedPieceCount", diagnostics.mappedPieces or 0)
     print(
-        "[Claude 5.1 Gemini] Accepted board:",
+        "[Claude 6 Gemini] Accepted board:",
         diagnostics.source or "unknown",
         "pieces:", diagnostics.mappedPieces or 0,
         "stable scans:", diagnostics.stableScans or 0,
@@ -11544,16 +14397,15 @@ EngineCore.analysisGeneration then return end
     local positionKey = EngineCore.positionKey(tableData, board, analysisSide)
     EngineCore.activeAnalysisPositionKey = positionKey
     EngineCore.lastObservedPositionKey = positionKey
-    EngineCore.pendingBoardPositionKey = EngineCore.getTableIdentity(tableData)
-        .. "|"
-        .. BoardTracker.pieceHash(board)
+    EngineCore.pendingBoardPositionKey = EngineCore.getTableIdentity(tableData) .. "|" .. BoardTracker.pieceHash(board)
     EngineCore.pendingBoardStableScans = math.max(
         EngineCore.pendingBoardStableScans,
-        EngineCore.requiredStableBoardScans
+        BoardTracker.getRequiredStableScans()
     )
 
     local function analysisCancelled()
-        return generation ~= EngineCore.analysisGeneration
+        return not HUB.alive()
+            or generation ~= EngineCore.analysisGeneration
             or EngineCore.activeAnalysisPositionKey ~= positionKey
     end
 
@@ -11561,30 +14413,22 @@ EngineCore.analysisGeneration then return end
         return
     end
 
-    openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
+    MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
     updateThreatPage(board)
 
-    local positionChanged = not lastBoard
-        or boardHash(lastBoard, analysisSide) ~= boardHash(board, analysisSide)
+    local positionChanged = not lastBoard or boardHash(lastBoard, analysisSide) ~= boardHash(board, analysisSide)
     if positionChanged then
         hideBoardEffects()
         EngineCore.committedVisualPositionKey = nil
         EngineCore.committedVisualMoveKey = nil
     end
 
-    screenGui:SetAttribute(
-        "ChessClubKingCaptureCompatibility",
-        BoardTracker.chessClubKingCaptureCompatibility
-    )
-    screenGui:SetAttribute(
-        "LastKingCaptureOverride",
-        chessClubCaptureAvailable
-    )
+    screenGui:SetAttribute("ChessClubKingCaptureCompatibility", BoardTracker.chessClubKingCaptureCompatibility)
+    screenGui:SetAttribute("LastKingCaptureOverride", chessClubCaptureAvailable)
 
     if chessClubCaptureAvailable then
         local kingCaptureCandidates = {}
         local winningScore = analysisSide == "white" and MATE_SCORE or -MATE_SCORE
-
         for index, move in ipairs(chessClubKingCaptures) do
             if index > TOP_MOVE_COUNT then
                 break
@@ -11612,25 +14456,16 @@ EngineCore.analysisGeneration then return end
             visualPositionKey = positionKey,
         }
 
-        lastAnalyzedSignature = positionKey
-            .. "|CHESS_CLUB_KING_CAPTURE"
-        displayCandidates(
-            board,
-            tableData,
-            kingCaptureCandidates,
-            directSearchInfo
-        )
+        lastAnalyzedSignature = positionKey .. "|CHESS_CLUB_KING_CAPTURE"
+        displayCandidates(board, tableData, kingCaptureCandidates, directSearchInfo)
         MobileSupport.bestBadge.Text = "KING CAPTURE"
         MobileSupport.bestBadge.TextColor3 = THEME.success
-        setStatus(
-            "Chess Club rule detected: the enemy king can be captured now.",
-            THEME.success
-        )
+        setStatus("Chess Club rule detected: the enemy king can be captured now.", THEME.success)
         finishAnalysisButton(generation)
         return
     end
 
-    analyzeButton.Text = string.upper(analysisMode) .. " SEARCHING..."
+    MobileSupport.analyzeButton.Text = string.upper(analysisMode) .. " SEARCHING..."
     setStatus(
         "Calculating the best " .. string.upper(analysisSide)
             .. " moves in " .. analysisMode
@@ -11645,36 +14480,25 @@ EngineCore.analysisGeneration then return end
     end
 
     local quickTextShown = false
-
     local function showSearchProgress(progressCandidates, progressInfo)
         if analysisCancelled() then
             return
         end
 
-        -- A valid live scan that no longer matches the analyzed position means
-        -- the move has already changed. Cancel immediately so an old result can
-        -- never redraw over the new board.
         local liveBoard, liveDiagnostics = BoardTracker.read2DBoard()
         if liveBoard and liveDiagnostics and liveDiagnostics.valid
-            and BoardTracker.pieceHash(liveBoard)
-                ~= BoardTracker.pieceHash(board) then
+            and BoardTracker.pieceHash(liveBoard) ~= BoardTracker.pieceHash(board) then
             EngineCore.abortActiveAnalysis(true)
-            setStatus(
-                "Board changed — cancelled the previous analysis.",
-                THEME.warning
-            )
+            setStatus("Board changed — cancelled the previous analysis.", THEME.warning)
             return
         end
 
         local visibleCandidates = {}
         for _, candidate in ipairs(progressCandidates or {}) do
-            if candidate.move
-                and candidate.move.piece
-                and candidate.move.piece.color == analysisSide then
+            if candidate.move and candidate.move.piece and candidate.move.piece.color == analysisSide then
                 table.insert(visibleCandidates, candidate)
             end
         end
-
         if #visibleCandidates == 0 then
             return
         end
@@ -11684,94 +14508,45 @@ EngineCore.analysisGeneration then return end
 
         if progressInfo.quick then
             local safeQuick, rejectedQuick, quickCancelled =
-                EngineCore.filterSafetyCandidates(
-                    board,
-                    analysisSide,
-                    visibleCandidates,
-                    analysisCancelled
-                )
-
+                EngineCore.filterSafetyCandidates(board, analysisSide, visibleCandidates, analysisCancelled)
             if quickCancelled or analysisCancelled() then
                 return
             end
-
-            screenGui:SetAttribute(
-                "LastQuickRejectedCount",
-                #rejectedQuick
-            )
-
+            screenGui:SetAttribute("LastQuickRejectedCount", #rejectedQuick)
             if #safeQuick == 0 then
-                analyzeButton.Text = "VERIFYING QUICK MOVE..."
-                setStatus(
-                    "Quick move withheld — tactical safety check is still running.",
-                    THEME.warning
-                )
+                MobileSupport.analyzeButton.Text = "VERIFYING QUICK MOVE..."
+                setStatus("Quick move withheld — tactical safety check is still running.", THEME.warning)
                 return
             end
-
             progressInfo.quickSafe = true
             quickTextShown = true
-
-            -- Do not expose a provisional move as a playable recommendation.
-            -- Users were following the QUICK row before the deeper result had
-            -- finished, which made a correct later result look like a blunder.
-            analyzeButton.Text = "FAST PREVIEW • VERIFYING..."
-            setStatus(
-                "Fast preview found; checking tactics before publishing a move.",
-                THEME.warning
-            )
+            MobileSupport.analyzeButton.Text = "FAST PREVIEW • VERIFYING..."
+            setStatus("Fast preview found; checking tactics before publishing a move.", THEME.warning)
             return
         end
 
-        -- Completed-depth updates refresh status only. Candidate rows, arrows,
-        -- and highlights stay locked until one FINAL result is published.
-        local depthText = (progressInfo.depth or 0) > 0
-            and (" • depth " .. tostring(progressInfo.depth))
-            or ""
-        local nodeText = (progressInfo.nodes or 0) > 0
-            and (" • " .. tostring(progressInfo.nodes) .. " nodes")
-            or ""
-
-        analyzeButton.Text = (progressInfo.provider or "ENGINE")
-            .. " THINKING..."
-        setStatus(
-            (progressInfo.phase or "Searching for a stronger move")
-                .. depthText
-                .. nodeText,
-            THEME.accent2
-        )
+        local depthText = (progressInfo.depth or 0) > 0 and (" • depth " .. tostring(progressInfo.depth)) or ""
+        local nodeText = (progressInfo.nodes or 0) > 0 and (" • " .. tostring(progressInfo.nodes) .. " nodes") or ""
+        MobileSupport.analyzeButton.Text = (progressInfo.provider or "CLAUDE 6.0") .. " THINKING..."
+        setStatus((progressInfo.phase or "Searching for a stronger move") .. depthText .. nodeText, THEME.accent2)
     end
 
-    local candidates, searchInfo = searchTopMoves(
-        board,
-        analysisSide,
-        analysisMode,
-        showSearchProgress,
-        analysisCancelled
-    )
-
+    local candidates, searchInfo = searchTopMoves(board, analysisSide, analysisMode, showSearchProgress, analysisCancelled)
     if analysisCancelled() or (searchInfo and searchInfo.cancelled) then
         return
     end
 
     local filteredCandidates = {}
     for _, candidate in ipairs(candidates) do
-        if candidate.move
-            and candidate.move.piece
-            and candidate.move.piece.color == analysisSide then
+        if candidate.move and candidate.move.piece and candidate.move.piece.color == analysisSide then
             table.insert(filteredCandidates, candidate)
         end
     end
-
     if analysisCancelled() then
         return
     end
 
-    -- Publication gate: re-read the live board after the engine finishes. This
-    -- closes the race where a late cloud/local result could be displayed after
-    -- the player had already moved.
     local freshBoard, freshDiagnostics = BoardTracker.confirmBoard(tableData, board)
-
     if analysisCancelled() then
         return
     end
@@ -11780,13 +14555,9 @@ EngineCore.analysisGeneration then return end
         or not freshDiagnostics
         or freshDiagnostics.valid == false
         or freshDiagnostics.stable == false
-        or BoardTracker.pieceHash(freshBoard)
-            ~= BoardTracker.pieceHash(board) then
+        or BoardTracker.pieceHash(freshBoard) ~= BoardTracker.pieceHash(board) then
         hideBoardEffects()
-        setStatus(
-            "Position changed or became unstable — discarded the finished result.",
-            THEME.warning
-        )
+        setStatus("Position changed or became unstable — discarded the finished result.", THEME.warning)
         finishAnalysisButton(generation)
         return
     end
@@ -11795,44 +14566,49 @@ EngineCore.analysisGeneration then return end
     local finalDetectedTurn = BoardTracker.getSideToMove(nil)
     if finalDetectedTurn and finalDetectedTurn ~= analysisSide then
         hideBoardEffects()
-        setStatus(
-            "Turn changed before the result finished — discarded the old suggestion.",
-            THEME.warning
-        )
+        setStatus("Turn changed before the result finished — discarded the old suggestion.", THEME.warning)
         finishAnalysisButton(generation)
         return
     end
 
     board = freshBoard
+    local analysisClock = analysisSide == "white" and BoardTracker.lastWhiteClock or BoardTracker.lastBlackClock
+    local analysisPly = (BoardTracker.history and type(BoardTracker.history.ucis) == "table") and #BoardTracker.history.ucis or 0
 
     if searchInfo and searchInfo.book then
         local bookSafeCandidates, bookRejectedCandidates, bookSafetyCancelled =
-            EngineCore.filterSafetyCandidates(
-                board,
-                analysisSide,
-                filteredCandidates,
-                analysisCancelled
-            )
-
+            EngineCore.filterSafetyCandidates(board, analysisSide, filteredCandidates, analysisCancelled)
         if bookSafetyCancelled or analysisCancelled() then
             return
         end
 
         if #bookSafeCandidates > 0 then
+            local fpBookDelay = EngineCore.FairPlay and EngineCore.FairPlay.computeThinkDelay({
+                isBook = true,
+                ply = analysisPly,
+                myClock = analysisClock,
+                searchElapsed = tonumber(searchInfo.elapsed) or 0,
+                moveCount = #bookSafeCandidates,
+            }) or 0
+            if fpBookDelay > 0.02 then
+                MobileSupport.analyzeButton.Text = "FAIR PLAY PACING..."
+                setStatus("Fair Play (" .. tostring(EngineCore.FairPlay.mode) .. ") pacing book move...", THEME.accent2)
+                if not EngineCore.FairPlay.waitForPacing(fpBookDelay, analysisCancelled) or analysisCancelled() then
+                    return
+                end
+                local pBook, dBook = BoardTracker.confirmBoard(tableData, board)
+                if not pBook or not dBook or dBook.valid == false or BoardTracker.pieceHash(pBook) ~= BoardTracker.pieceHash(board) then
+                    hideBoardEffects()
+                    setStatus("Board changed during Fair Play pacing — discarded stale result.", THEME.warning)
+                    finishAnalysisButton(generation)
+                    return
+                end
+            end
+
             while #bookSafeCandidates > TOP_MOVE_COUNT do
                 table.remove(bookSafeCandidates)
             end
-
-            local signature = positionKey
-                .. "|"
-                .. analysisMode
-                .. "|"
-                .. analysisPreference
-                .. "|"
-                .. EngineCore.eloSkill
-                .. "|book"
-            lastAnalyzedSignature = signature
-
+            lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill .. "|book"
             searchInfo.visualPositionKey = positionKey
             searchInfo.thinking = false
             searchInfo.quick = false
@@ -11842,91 +14618,49 @@ EngineCore.analysisGeneration then return end
             local bookRejected = bookRejectedCandidates or {}
             screenGui:SetAttribute("LastOpeningBook", searchInfo.openingName or "book")
             screenGui:SetAttribute("LastSafetyRejectedCount", #bookRejected)
-            screenGui:SetAttribute(
-                "LastSafetyReason",
-                bookRejected[1]
-                    and bookRejected[1].reason
-                    or "none"
-            )
+            screenGui:SetAttribute("LastSafetyReason", bookRejected[1] and bookRejected[1].reason or "none")
 
             displayCandidates(board, tableData, bookSafeCandidates, searchInfo)
             setStatus(
                 "Opening repertoire hit: "
                     .. (searchInfo.openingName or OpeningBook.repertoireName)
-                    .. " — instant book move.",
+                    .. (fpBookDelay > 0.02 and string.format(" (Fair Play %.1fs).", fpBookDelay) or " — instant book move."),
                 THEME.success
             )
             finishAnalysisButton(generation)
             return
         end
 
-        setStatus(
-            "Opening book move was rejected by safety check; using verified local fallback.",
-            THEME.warning
-        )
-        filteredCandidates = EngineCore.fallbackRootCandidates(
-            board,
-            analysisSide,
-            {
-                deadline = os.clock() + math.min(
-                    0.90,
-                    math.max(0.35, ENGINE_MODES[analysisMode].timeLimit * 0.12)
-                ),
-                cancelCheck = analysisCancelled,
-            }
-        )
+        setStatus("Opening book move was rejected by safety check; using verified local fallback.", THEME.warning)
+        filteredCandidates = EngineCore.fallbackRootCandidates(board, analysisSide, {
+            deadline = os.clock() + math.min(0.90, math.max(0.35, ENGINE_MODES[analysisMode].timeLimit * 0.12)),
+            cancelCheck = analysisCancelled,
+        })
         searchInfo.book = false
         searchInfo.provider = "Book safety fallback"
     end
 
     local safeCandidates, rejectedCandidates, safetyCancelled =
-        EngineCore.filterSafetyCandidates(
-            board,
-            analysisSide,
-            filteredCandidates,
-            analysisCancelled
-        )
-
+        EngineCore.filterSafetyCandidates(board, analysisSide, filteredCandidates, analysisCancelled)
     if safetyCancelled or analysisCancelled() then
         return
     end
 
-    -- If every returned engine candidate is invalid or allows a confirmed
-    -- mate-in-one, search a wider local pool before reporting failure.
     if #safeCandidates == 0 then
-        analyzeButton.Text = "RECOVERING SAFE MOVE..."
-        setStatus(
-            "Top engine lines failed verification — checking additional legal moves.",
-            THEME.warning
-        )
-
-        local recoveryCandidates = EngineCore.fallbackRootCandidates(
-            board,
-            analysisSide,
-            {
-                deadline = os.clock() + math.min(
-                    1.10,
-                    math.max(0.45, ENGINE_MODES[analysisMode].timeLimit * 0.14)
-                ),
-                cancelCheck = analysisCancelled,
-            }
-        )
+        MobileSupport.analyzeButton.Text = "RECOVERING SAFE MOVE..."
+        setStatus("Top engine lines failed verification — checking additional legal moves.", THEME.warning)
+        local recoveryCandidates = EngineCore.fallbackRootCandidates(board, analysisSide, {
+            deadline = os.clock() + math.min(1.10, math.max(0.45, ENGINE_MODES[analysisMode].timeLimit * 0.14)),
+            cancelCheck = analysisCancelled,
+        })
         local recoverySafe, recoveryRejected, recoveryCancelled =
-            EngineCore.filterSafetyCandidates(
-                board,
-                analysisSide,
-                recoveryCandidates,
-                analysisCancelled
-            )
-
+            EngineCore.filterSafetyCandidates(board, analysisSide, recoveryCandidates, analysisCancelled)
         if recoveryCancelled or analysisCancelled() then
             return
         end
-
         for _, rejected in ipairs(recoveryRejected) do
             table.insert(rejectedCandidates, rejected)
         end
-
         if #recoverySafe > 0 then
             safeCandidates = recoverySafe
             searchInfo = searchInfo or {}
@@ -11935,36 +14669,18 @@ EngineCore.analysisGeneration then return end
         end
     end
 
-    -- Re-search the candidate pool locally before publishing. This is the
-    -- final independent guard against shallow cloud lines, static fallbacks,
-    -- and short queen-winning combinations that a one-reply check can miss.
-    analyzeButton.Text = "TACTICAL VERIFY..."
-    setStatus(
-        "Cross-checking the final candidates for short tactical blunders...",
-        THEME.accent2
-    )
+    MobileSupport.analyzeButton.Text = "TACTICAL VERIFY..."
+    setStatus("Cross-checking the final candidates for short tactical blunders...", THEME.accent2)
 
     local verifiedCandidates, verificationInfo, verificationCancelled =
-        EngineCore.verifyCandidatePool(
-            board,
-            analysisSide,
-            safeCandidates,
-            analysisMode,
-            analysisCancelled
-        )
-
+        EngineCore.verifyCandidatePool(board, analysisSide, safeCandidates, analysisMode, analysisCancelled)
     if verificationCancelled or analysisCancelled() then
         return
     end
 
     if verifiedCandidates and #verifiedCandidates > 0 then
         local postVerifiedSafe, postVerifiedRejected, postVerifiedCancelled =
-            EngineCore.filterSafetyCandidates(
-                board,
-                analysisSide,
-                verifiedCandidates,
-                analysisCancelled
-            )
+            EngineCore.filterSafetyCandidates(board, analysisSide, verifiedCandidates, analysisCancelled)
         if postVerifiedCancelled or analysisCancelled() then
             return
         end
@@ -11977,99 +14693,67 @@ EngineCore.analysisGeneration then return end
     end
 
     searchInfo = searchInfo or {}
-    searchInfo.verificationDepth = verificationInfo
-        and verificationInfo.depth
-        or 0
-    searchInfo.verificationNodes = verificationInfo
-        and verificationInfo.nodes
-        or 0
+    searchInfo.verificationDepth = verificationInfo and verificationInfo.depth or 0
+    searchInfo.verificationNodes = verificationInfo and verificationInfo.nodes or 0
     searchInfo.tacticalVerified = true
-    screenGui:SetAttribute(
-        "LastVerificationDepth",
-        searchInfo.verificationDepth
-    )
-    screenGui:SetAttribute(
-        "LastVerificationNodes",
-        searchInfo.verificationNodes
-    )
-
-    screenGui:SetAttribute(
-        "LastSafetyRejectedCount",
-        #rejectedCandidates
-    )
-    screenGui:SetAttribute(
-        "LastSafetyReason",
-        rejectedCandidates[1]
-            and rejectedCandidates[1].reason
-            or "none"
-    )
+    screenGui:SetAttribute("LastVerificationDepth", searchInfo.verificationDepth)
+    screenGui:SetAttribute("LastVerificationNodes", searchInfo.verificationNodes)
+    screenGui:SetAttribute("LastSafetyRejectedCount", #rejectedCandidates)
+    screenGui:SetAttribute("LastSafetyReason", rejectedCandidates[1] and rejectedCandidates[1].reason or "none")
 
     if #safeCandidates == 0 then
         hideBoardEffects()
         clearMoveRows()
         lastCandidates = {}
-        bestMoveText.Text = "-- → --"
-        bestNotationText.Text = "--"
-        expectedReplyText.Text = "Expected reply: --"
+        MobileSupport.bestMoveText.Text = "-- → --"
+        MobileSupport.bestNotationText.Text = "--"
+        MobileSupport.expectedReplyText.Text = "Expected reply: --"
         setEvaluationBar(0)
         MobileSupport.bestBadge.Text = "NO VERIFIED MOVE"
         MobileSupport.bestBadge.TextColor3 = THEME.danger
-        lastAnalyzedSignature = positionKey
-            .. "|"
-            .. analysisMode
-            .. "|"
-            .. analysisPreference
-            .. "|"
-            .. EngineCore.eloSkill
-        setStatus(
-            "No verified legal move was available. The position may be mate or still changing.",
-            THEME.danger
-        )
+        lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill
+        setStatus("No verified legal move was available. The position may be mate or still changing.", THEME.danger)
         finishAnalysisButton(generation)
         return
     end
 
-    safeCandidates = EngineCore.applyEloSkill(
-        board,
-        analysisSide,
-        safeCandidates
-    )
+    safeCandidates = EngineCore.applyEloSkill(board, analysisSide, safeCandidates)
+    if EngineCore.FairPlay then
+        safeCandidates = EngineCore.FairPlay.applyMoveHumanization(board, analysisSide, safeCandidates, searchInfo)
+        local fpDelay = EngineCore.FairPlay.computeThinkDelay({
+            isBook = false,
+            ply = analysisPly,
+            myClock = analysisClock,
+            searchElapsed = searchInfo and tonumber(searchInfo.elapsed) or 0,
+            moveCount = #safeCandidates,
+        })
+        if fpDelay > 0.02 then
+            MobileSupport.analyzeButton.Text = "FAIR PLAY PACING..."
+            setStatus("Fair Play (" .. tostring(EngineCore.FairPlay.mode) .. ") natural think pacing...", THEME.accent2)
+            if not EngineCore.FairPlay.waitForPacing(fpDelay, analysisCancelled) or analysisCancelled() then
+                return
+            end
+        end
+    end
 
     screenGui:SetAttribute("LastEloSkill", EngineCore.eloSkill)
-    screenGui:SetAttribute(
-        "LastEloMoveLoss",
-        safeCandidates[1] and safeCandidates[1].eloLoss or 0
-    )
+    screenGui:SetAttribute("LastEloMoveLoss", safeCandidates[1] and safeCandidates[1].eloLoss or 0)
 
     while #safeCandidates > TOP_MOVE_COUNT do
         table.remove(safeCandidates)
     end
     filteredCandidates = safeCandidates
 
-    -- One last single-scan hash check immediately before publication prevents a
-    -- move made during the safety pass from receiving stale arrows.
     local publishBoard, publishDiagnostics = BoardTracker.read2DBoard()
     if publishBoard and publishDiagnostics and publishDiagnostics.valid
-        and BoardTracker.pieceHash(publishBoard)
-            ~= BoardTracker.pieceHash(board) then
+        and BoardTracker.pieceHash(publishBoard) ~= BoardTracker.pieceHash(board) then
         hideBoardEffects()
-        setStatus(
-            "Board changed during verification — discarded the stale result.",
-            THEME.warning
-        )
+        setStatus("Board changed during verification — discarded the stale result.", THEME.warning)
         finishAnalysisButton(generation)
         return
     end
 
-    local signature = positionKey
-        .. "|"
-        .. analysisMode
-        .. "|"
-        .. analysisPreference
-        .. "|"
-        .. EngineCore.eloSkill
-    lastAnalyzedSignature = signature
-
+    lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill
     searchInfo = searchInfo or {}
     searchInfo.visualPositionKey = positionKey
     searchInfo.thinking = false
@@ -12083,13 +14767,13 @@ EngineCore.analysisGeneration then return end
                 tableData.index,
                 searchInfo.planned
                     and "Pre-planned"
-                    or (searchInfo.provider
-                        or (searchInfo.cloud and "Cloud" or "Local")),
+                    or (searchInfo.provider or (searchInfo.cloud and "Cloud" or "Local")),
                 diagnostics.mappedPieces,
                 tonumber(searchInfo.depth) or 0,
                 tonumber(searchInfo.nodes) or 0,
                 tonumber(searchInfo.elapsed) or 0,
-                (searchInfo.opening and (" • " .. searchInfo.opening) or "") .. (searchInfo.gambit and (" • GAMBIT: " .. searchInfo.gambit.name) or "")
+                (searchInfo.opening and (" • " .. searchInfo.opening) or "")
+                    .. (searchInfo.gambit and (" • GAMBIT: " .. searchInfo.gambit.name) or "")
             ),
             THEME.success
         )
@@ -12102,13 +14786,13 @@ EngineCore.analysisGeneration then return end
     end
 
     finishAnalysisButton(generation)
-
 end
 
-local function startAnalysis() if analyzing then return end
-
+local function startAnalysis()
+    if analyzing or not HUB.alive() then
+        return
+    end
     EngineCore.cancelPonder(true)
-
     EngineCore.analysisGeneration += 1
     local generation = EngineCore.analysisGeneration
     EngineCore.activeAnalysisPositionKey = nil
@@ -12116,69 +14800,75 @@ local function startAnalysis() if analyzing then return end
 
     task.spawn(function()
         local success, errorMessage = pcall(runAnalysis, generation)
-        if not success and generation == EngineCore.analysisGeneration then
+        if not success and HUB.alive() and generation == EngineCore.analysisGeneration then
             analyzing = false
-            analyzeButton.Active = true
-            analyzeButton.Text = "ANALYZE NEAREST BOARD"
+            MobileSupport.analyzeButton.Active = true
+            MobileSupport.analyzeButton.Text = "ANALYZE NEAREST BOARD"
             setStatus("Script error: " .. tostring(errorMessage), THEME.danger)
-            warn("[Claude 5.1 Gemini]", errorMessage)
+            warn("[Claude 6 Gemini]", errorMessage)
         end
     end)
-
 end
 
-local function toggleSelectedSide() EngineCore.abortActiveAnalysis(true)
-selectedSide = selectedSide == "white" and "black" or "white"
-updateSideButtons() lastAnalyzedSignature = nil lastCandidates = {}
-MobileSupport.clearSuggestionWatch() clearMoveRows() hideBoardEffects()
+local function toggleSelectedSide()
+    EngineCore.abortActiveAnalysis(true)
+    selectedSide = selectedSide == "white" and "black" or "white"
+    updateSideButtons()
+    lastAnalyzedSignature = nil
+    lastCandidates = {}
+    MobileSupport.clearSuggestionWatch()
+    clearMoveRows()
+    hideBoardEffects()
 
-    bestMoveText.Text = "-- → --"
-    bestNotationText.Text = "--"
-    expectedReplyText.Text = "Expected reply: --"
-    setStatus(
-        "AI locked to " .. string.upper(selectedSide) .. " moves only.",
-        THEME.success
-    )
+    MobileSupport.bestMoveText.Text = "-- → --"
+    MobileSupport.bestNotationText.Text = "--"
+    MobileSupport.expectedReplyText.Text = "Expected reply: --"
+    setStatus("AI locked to " .. string.upper(selectedSide) .. " moves only.", THEME.success)
 
+    if EngineCore.DockedEvalBar then
+        EngineCore.DockedEvalBar.syncGeometry()
+    end
     if autoEnabled then
         startAnalysis()
     end
-
 end
 
-local function cycleEngineMode() EngineCore.abortActiveAnalysis(false)
-local currentIndex = table.find(ENGINE_MODE_ORDER, engineMode) or 2
-currentIndex += 1 if currentIndex > #ENGINE_MODE_ORDER then currentIndex
-= 1 end
-
+local function cycleEngineMode()
+    EngineCore.abortActiveAnalysis(false)
+    local currentIndex = table.find(ENGINE_MODE_ORDER, engineMode) or 2
+    currentIndex += 1
+    if currentIndex > #ENGINE_MODE_ORDER then
+        currentIndex = 1
+    end
     engineMode = ENGINE_MODE_ORDER[currentIndex]
     updateModeButtons()
     lastAnalyzedSignature = nil
     setStatus("Engine mode set to " .. engineMode .. ".", THEME.accent2)
-
 end
 
 local function cycleEnginePreference()
-EngineCore.abortActiveAnalysis(false) local order =
-EngineCore.enginePreferenceOrder local currentIndex = table.find(order,
-EngineCore.enginePreference) or 1 currentIndex += 1 if currentIndex >
-#order then currentIndex = 1 end
-
+    EngineCore.abortActiveAnalysis(false)
+    local order = EngineCore.enginePreferenceOrder
+    local currentIndex = table.find(order, EngineCore.enginePreference) or 1
+    currentIndex += 1
+    if currentIndex > #order then
+        currentIndex = 1
+    end
     EngineCore.enginePreference = order[currentIndex]
     updateEnginePreferenceButton()
     lastAnalyzedSignature = nil
-
-    local description = (Claude1.STYLE_INFO[EngineCore.enginePreference] or "Claude 5.1 Gemini Edition")
-
+    local description = Claude1.STYLE_INFO[EngineCore.enginePreference] or "Claude 6 Gemini Edition"
     setStatus("Engine set to " .. description, THEME.accent2)
-
 end
 
-local function cycleEloSkill() EngineCore.abortActiveAnalysis(false)
-local order = EngineCore.eloSkillOrder local currentIndex =
-table.find(order, EngineCore.eloSkill) or 1 currentIndex += 1 if
-currentIndex > #order then currentIndex = 1 end
-
+local function cycleEloSkill()
+    EngineCore.abortActiveAnalysis(false)
+    local order = EngineCore.eloSkillOrder
+    local currentIndex = table.find(order, EngineCore.eloSkill) or 1
+    currentIndex += 1
+    if currentIndex > #order then
+        currentIndex = 1
+    end
     EngineCore.eloSkill = order[currentIndex]
     updateEloSkillButton()
     lastAnalyzedSignature = nil
@@ -12191,61 +14881,59 @@ currentIndex > #order then currentIndex = 1 end
     local profile = EngineCore.eloSkillProfiles[EngineCore.eloSkill]
     local description = EngineCore.eloSkill == "Full"
         and "maximum-strength recommendations restored."
-        or ("estimated " .. tostring(profile and profile.estimated or "training")
-            .. " safe move selection enabled.")
-
-    setStatus("Elo Skill set to " .. string.upper(EngineCore.eloSkill)
-        .. " — " .. description, THEME.accent2)
+        or ("estimated " .. tostring(profile and profile.estimated or "training") .. " safe move selection enabled.")
+    setStatus("Elo Skill set to " .. string.upper(EngineCore.eloSkill) .. " — " .. description, THEME.accent2)
 
     if autoEnabled then
         startAnalysis()
     end
-
 end
 
-local function toggleAuto() autoEnabled = not autoEnabled
-updateAutoButtons() lastAnalyzedSignature = nil
-
+local function toggleAuto()
+    autoEnabled = not autoEnabled
+    updateAutoButtons()
+    lastAnalyzedSignature = nil
     setStatus(
-        autoEnabled and "Automatic board-change analysis enabled."
-            or "Automatic analysis disabled.",
+        autoEnabled and "Automatic board-change analysis enabled." or "Automatic analysis disabled.",
         autoEnabled and THEME.success or THEME.muted
     )
-
     if autoEnabled then
         startAnalysis()
     end
-
 end
 
-local function toggleAI() aiEnabled = not aiEnabled updateAIButton()
-
+local function toggleAI()
+    aiEnabled = not aiEnabled
+    updateAIButton()
     if not aiEnabled then
+        EngineCore.abortActiveAnalysis(true)
+        EngineCore.cancelPonder(true)
         MobileSupport.clearSuggestionWatch()
         hideBoardEffects()
         setStatus("AI suggestions disabled.", THEME.warning)
     else
         setStatus("AI suggestions enabled.", THEME.success)
     end
-
 end
 
-analyzeTab.Activated:Connect(function() selectTab("Analyze") end)
+MobileSupport.analyzeTab.Activated:Connect(function() selectTab("Analyze") end)
+MobileSupport.threatsTab.Activated:Connect(function() selectTab("Threats") end)
+MobileSupport.reviewTab.Activated:Connect(function() selectTab("Review") end)
+MobileSupport.settingsTab.Activated:Connect(function() selectTab("Settings") end)
 
-threatsTab.Activated:Connect(function() selectTab("Threats") end)
-
-settingsTab.Activated:Connect(function() selectTab("Settings") end)
-
-analyzeButton.Activated:Connect(startAnalysis)
-aiButton.Activated:Connect(toggleAI)
-sideButton.Activated:Connect(toggleSelectedSide)
-settingsSideButton.Activated:Connect(toggleSelectedSide)
-modeButton.Activated:Connect(cycleEngineMode)
-settingsModeButton.Activated:Connect(cycleEngineMode)
-settingsPanel.EngineSwitch.Activated:Connect(cycleEnginePreference)
+MobileSupport.analyzeButton.Activated:Connect(startAnalysis)
+MobileSupport.aiButton.Activated:Connect(toggleAI)
+MobileSupport.sideButton.Activated:Connect(toggleSelectedSide)
+MobileSupport.settingsSideButton.Activated:Connect(toggleSelectedSide)
+MobileSupport.modeButton.Activated:Connect(cycleEngineMode)
+MobileSupport.settingsModeButton.Activated:Connect(cycleEngineMode)
+MobileSupport.settingsPanel.EngineSwitch.Activated:Connect(cycleEnginePreference)
+MobileSupport.settingsPanel.EloSkillSwitch.Activated:Connect(cycleEloSkill)
+MobileSupport.autoButton.Activated:Connect(toggleAuto)
+MobileSupport.settingsAutoButton.Activated:Connect(toggleAuto)
 
 local function updateClaudeButtons()
-    local panel = settingsPanel
+    local panel = MobileSupport.settingsPanel
     panel.BestOnlySwitch.Text = EngineCore.bestMoveOnly and "BEST MOVE ONLY: ON" or "BEST MOVE ONLY: OFF"
     panel.BestOnlySwitch.BackgroundColor3 = EngineCore.bestMoveOnly and THEME.success or THEME.surface2
     panel.PonderSwitch.Text = EngineCore.ponderEnabled and "PONDER: ON" or "PONDER: OFF"
@@ -12258,7 +14946,135 @@ local function updateClaudeButtons()
     end
     panel.PremoveSwitch.BackgroundColor3 = premoveOn and EngineCore.PREMOVE_COLOR or THEME.surface2
     panel.PremoveSwitch.TextTransparency = EngineCore.ponderEnabled and 0 or 0.45
+
+    local fpMode = EngineCore.FairPlay and EngineCore.FairPlay.mode or "Off"
+    panel.FairPlaySwitch.Text = "FAIR PLAY: " .. string.upper(fpMode)
+    panel.FairPlaySwitch.BackgroundColor3 = fpMode == "Off" and THEME.surface2
+        or (fpMode == "Balanced" and THEME.accent2 or THEME.warning)
+
+    local gambitsAny = EngineCore.allowGambitsAnyStyle ~= false
+    panel.GambitAnyStyleSwitch.Text = gambitsAny and "GAMBITS (ANY STYLE): ON" or "GAMBITS (ANY STYLE): OFF"
+    panel.GambitAnyStyleSwitch.BackgroundColor3 = gambitsAny and THEME.success or THEME.surface2
+
+    local rs = EngineCore.ReviewSystem
+    local revSrc = rs and rs.sourceMode or "Auto"
+    panel.ReviewSourceSwitch.Text = "REVIEW: " .. (rs and rs.sourceDisplayLabel(revSrc) or "AUTO (SF/LI)")
+    panel.ReviewSourceSwitch.BackgroundColor3 = revSrc == "Local" and THEME.surface3 or THEME.accent2
+
+    if panel:FindFirstChild("LiveReviewSwitch") then
+        local liveOn = rs and rs.liveEnabled ~= false
+        panel.LiveReviewSwitch.Text = liveOn and "LIVE REVIEW: ON" or "LIVE REVIEW: OFF"
+        panel.LiveReviewSwitch.BackgroundColor3 = liveOn and THEME.success or THEME.surface2
+    end
+
+    if panel:FindFirstChild("DockedEvalBarSwitch") and EngineCore.DockedEvalBar then
+        local evalOn = EngineCore.DockedEvalBar.enabled ~= false
+        panel.DockedEvalBarSwitch.Text = evalOn and "BOARD EVAL BAR: ON" or "BOARD EVAL BAR: OFF"
+        panel.DockedEvalBarSwitch.BackgroundColor3 = evalOn and THEME.success or THEME.surface2
+    end
+
+    MobileSupport.updateHeaderPills()
+    if rs and type(rs.onLiveUiRefresh) == "function" then
+        rs.onLiveUiRefresh()
+    end
 end
+
+local function cycleReviewSource()
+    local rs = EngineCore.ReviewSystem
+    local order = rs.sourceOrder or { "Auto", "Stockfish", "Lichess", "Local" }
+    local idx = table.find(order, rs.sourceMode) or 1
+    rs.sourceMode = order[(idx % #order) + 1]
+    updateClaudeButtons()
+    refreshReviewUi()
+    setStatus("Review engine set to " .. rs.sourceDisplayLabel(rs.sourceMode) .. ".", THEME.accent2)
+end
+
+local function toggleLiveReview()
+    local rs = EngineCore.ReviewSystem
+    rs.liveEnabled = not rs.liveEnabled
+    if not rs.liveEnabled then
+        rs.clearLiveVisuals(false)
+    else
+        rs.renderCurrentLiveAnnotation(false)
+    end
+    updateClaudeButtons()
+    refreshReviewUi()
+    setStatus(rs.liveEnabled and "Live game review enabled." or "Live game review paused.", THEME.accent2)
+end
+
+do
+    local ui = MobileSupport.reviewUi
+    if ui then
+        ui.startBtn.Activated:Connect(function()
+            if EngineCore.ReviewSystem.reviewing then
+                EngineCore.ReviewSystem.stopReview()
+                setStatus("Game review stopped.", THEME.warning)
+            else
+                local started = EngineCore.ReviewSystem.startReview(selectedSide)
+                if started then
+                    setStatus("Reviewing game with " .. EngineCore.ReviewSystem.sourceDisplayLabel() .. "...", THEME.accent2)
+                else
+                    setStatus(EngineCore.ReviewSystem.progressText, THEME.warning)
+                end
+            end
+        end)
+        ui.srcBtn.Activated:Connect(cycleReviewSource)
+        if ui.liveBtn then
+            ui.liveBtn.Activated:Connect(toggleLiveReview)
+        end
+        ui.firstBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly(0) end)
+        ui.prevBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly((EngineCore.ReviewSystem.viewPly or 0) - 1) end)
+        ui.nextBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly((EngineCore.ReviewSystem.viewPly or 0) + 1) end)
+        ui.lastBtn.Activated:Connect(function() EngineCore.ReviewSystem.stepToPly(#EngineCore.ReviewSystem.moves) end)
+    end
+end
+
+MobileSupport.settingsPanel.FairPlaySwitch.Activated:Connect(function()
+    local order = EngineCore.FairPlay.modeOrder
+    local idx = table.find(order, EngineCore.FairPlay.mode) or 1
+    idx = (idx % #order) + 1
+    EngineCore.FairPlay.mode = order[idx]
+    updateClaudeButtons()
+    setStatus(
+        EngineCore.FairPlay.mode == "Off"
+            and "Fair Play disabled — maximum engine strength & instant timing."
+            or ("Fair Play " .. EngineCore.FairPlay.mode .. " enabled (advisory-only pacing + variance)."),
+        THEME.accent2
+    )
+end)
+
+MobileSupport.settingsPanel.GambitAnyStyleSwitch.Activated:Connect(function()
+    EngineCore.allowGambitsAnyStyle = not (EngineCore.allowGambitsAnyStyle ~= false)
+    lastAnalyzedSignature = nil
+    updateClaudeButtons()
+    setStatus(
+        EngineCore.allowGambitsAnyStyle
+            and "Universal gambits ON — Normal and all 13 styles can play gambits."
+            or "Universal gambits OFF — only aggressive styles prioritize gambit lines.",
+        EngineCore.allowGambitsAnyStyle and THEME.success or THEME.warning
+    )
+end)
+
+MobileSupport.settingsPanel.ReviewSourceSwitch.Activated:Connect(cycleReviewSource)
+MobileSupport.settingsPanel.LiveReviewSwitch.Activated:Connect(toggleLiveReview)
+
+MobileSupport.settingsPanel.DockedEvalBarSwitch.Activated:Connect(function()
+    if EngineCore.DockedEvalBar then
+        EngineCore.DockedEvalBar.enabled = not (EngineCore.DockedEvalBar.enabled ~= false)
+        EngineCore.DockedEvalBar.syncGeometry()
+        updateClaudeButtons()
+        setStatus(
+            EngineCore.DockedEvalBar.enabled and "Docked 2D Eval Bar enabled." or "Docked 2D Eval Bar hidden.",
+            THEME.accent2
+        )
+    end
+end)
+
+MobileSupport.settingsPanel.FairPlayTestSwitch.Activated:Connect(function()
+    local res = EngineCore.FairPlay.runSelfTest()
+    setStatus(res.summary, res.passed and THEME.success or THEME.danger)
+    print("[Claude 6 FairPlay Test]", res.summary)
+end)
 
 local function redisplayCandidates()
     local list = EngineCore.fullCandidates or lastCandidates
@@ -12269,18 +15085,15 @@ local function redisplayCandidates()
     end
 end
 
-settingsPanel.BestOnlySwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.BestOnlySwitch.Activated:Connect(function()
     EngineCore.bestMoveOnly = not EngineCore.bestMoveOnly
     updateClaudeButtons()
     updateEffectButtons()
     redisplayCandidates()
-    setStatus(
-        EngineCore.bestMoveOnly and "Showing only the best move." or "Showing the top 3 moves.",
-        THEME.accent2
-    )
+    setStatus(EngineCore.bestMoveOnly and "Showing only the best move." or "Showing the top 3 moves.", THEME.accent2)
 end)
 
-settingsPanel.PonderSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.PonderSwitch.Activated:Connect(function()
     EngineCore.ponderEnabled = not EngineCore.ponderEnabled
     if not EngineCore.ponderEnabled then
         EngineCore.premoveEnabled = false
@@ -12294,9 +15107,9 @@ settingsPanel.PonderSwitch.Activated:Connect(function()
     )
 end)
 
-settingsPanel.PremoveSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.PremoveSwitch.Activated:Connect(function()
     if not EngineCore.ponderEnabled then
-        setStatus("Turn Ponder on first - premove needs it.", THEME.warning)
+        setStatus("Turn Ponder on first — premove needs it.", THEME.warning)
         return
     end
     EngineCore.premoveEnabled = not EngineCore.premoveEnabled
@@ -12305,25 +15118,30 @@ settingsPanel.PremoveSwitch.Activated:Connect(function()
     end
     updateClaudeButtons()
     setStatus(
-        EngineCore.premoveEnabled and "Premove on: a red dashed arrow shows the move to prepare."
-            or "Premove off.",
+        EngineCore.premoveEnabled and "Premove on: a red dashed arrow shows the move to prepare." or "Premove off.",
         THEME.accent2
     )
 end)
 
-settingsPanel.NewGameSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.NewGameSwitch.Activated:Connect(function()
+    EngineCore.abortActiveAnalysis(true)
     EngineCore.cancelPonder(true)
     EngineCore.ponderPlans, EngineCore.ponderPlanOrder = {}, {}
+    EngineCore.analysisPlanCache, EngineCore.analysisPlanOrder = {}, {}
+    lastAnalyzedSignature = nil
+    if EngineCore.ReviewSystem then
+        EngineCore.ReviewSystem.clearLiveVisuals(true)
+    end
     if not Claude1.isRunning() then
         Claude1.clearHash()
     end
-    setStatus("Claude's memory cleared for a new game.", THEME.accent2)
+    setStatus("Claude 6 Gemini Edition memory cleared for a new game.", THEME.accent2)
 end)
 
-settingsPanel.CopyLogSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.CopyLogSwitch.Activated:Connect(function()
     local copied, lines = EngineCore.copyGameLog()
     if lines == 0 then
-        setStatus("The game log is empty - analyse a position first.", THEME.warning)
+        setStatus("The game log is empty — analyze a position first.", THEME.warning)
     elseif copied then
         setStatus("Copied " .. lines .. " log lines. Paste them to get a move-by-move analysis.", THEME.success)
     else
@@ -12331,77 +15149,70 @@ settingsPanel.CopyLogSwitch.Activated:Connect(function()
     end
 end)
 
-settingsPanel.ClearLogSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.ClearLogSwitch.Activated:Connect(function()
     EngineCore.gameLog, EngineCore.gameLogCount = {}, 0
     setStatus("Game log cleared.", THEME.accent2)
 end)
 
-updateClaudeButtons()
-settingsPanel.EloSkillSwitch.Activated:Connect(cycleEloSkill)
-settingsPanel.RankedArrowSwitch.Activated:Connect(function()
-EngineCore.multiArrowEnabled = not EngineCore.multiArrowEnabled
-updateEffectButtons()
-
+MobileSupport.settingsPanel.RankedArrowSwitch.Activated:Connect(function()
+    EngineCore.multiArrowEnabled = not EngineCore.multiArrowEnabled
+    updateEffectButtons()
     if lastCandidates[previewedCandidateIndex] and lastTableData then
         showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
         EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
     else
         hideBoardEffects()
     end
-
     setStatus(
-        EngineCore.multiArrowEnabled
-            and "Color-coded top 3 arrows enabled."
-            or "Color-coded top 3 arrows disabled.",
+        EngineCore.multiArrowEnabled and "Color-coded top 3 arrows enabled." or "Color-coded top 3 arrows disabled.",
         EngineCore.multiArrowEnabled and THEME.success or THEME.muted
     )
+end)
 
-end) autoButton.Activated:Connect(toggleAuto)
-settingsAutoButton.Activated:Connect(toggleAuto)
+MobileSupport.moveRows[1].Activated:Connect(function() previewCandidate(1) end)
+MobileSupport.moveRows[2].Activated:Connect(function() previewCandidate(2) end)
+MobileSupport.moveRows[3].Activated:Connect(function() previewCandidate(3) end)
 
-moveRows[1].Activated:Connect(function() previewCandidate(1) end)
-
-moveRows[2].Activated:Connect(function() previewCandidate(2) end)
-
-moveRows[3].Activated:Connect(function() previewCandidate(3) end)
-
-highlightButton.Activated:Connect(function() highlightsEnabled = not
-highlightsEnabled updateEffectButtons()
-
+MobileSupport.highlightButton.Activated:Connect(function()
+    highlightsEnabled = not highlightsEnabled
+    updateEffectButtons()
     if lastCandidates[previewedCandidateIndex] and lastTableData then
         showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
         EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
     else
         hideBoardEffects()
     end
-
 end)
 
-arrowButton.Activated:Connect(function() arrowEnabled = not arrowEnabled
-updateEffectButtons()
-
+MobileSupport.arrowButton.Activated:Connect(function()
+    arrowEnabled = not arrowEnabled
+    updateEffectButtons()
     if lastCandidates[previewedCandidateIndex] and lastTableData then
         showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
         EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
     else
         hideBoardEffects()
     end
-
 end)
 
-resetPositionButton.Activated:Connect(function() resetWindowPosition()
-setStatus("Window position reset.", THEME.success) end)
+MobileSupport.resetPositionButton.Activated:Connect(function()
+    resetWindowPosition()
+    setStatus("Window position reset.", THEME.success)
+end)
 
-mainFrame:GetPropertyChangedSignal("Position"):Connect(function() end)
-
-mainFrame.CopyLinkButton.Activated:Connect(function() if
-MobileSupport.tryCopyText("https://discord.gg/VPchXhCAvt") then
-mainFrame.CopyLinkButton.Text = "COPIED" setStatus("Discord link copied.", THEME.success) task.delay(1.1, function() if
-mainFrame.CopyLinkButton.Parent then mainFrame.CopyLinkButton.Text =
-"COPY LINK" end end) return end
+mainFrame.CopyLinkButton.Activated:Connect(function()
+    if MobileSupport.tryCopyText("https://discord.gg/VPchXhCAvt") then
+        mainFrame.CopyLinkButton.Text = "COPIED"
+        setStatus("Discord link copied.", THEME.success)
+        task.delay(1.1, function()
+            if mainFrame.CopyLinkButton.Parent then
+                mainFrame.CopyLinkButton.Text = "COPY LINK"
+            end
+        end)
+        return
+    end
 
     local copyBox = mainFrame:FindFirstChild("CopyLinkBox")
-
     if not copyBox then
         copyBox = Instance.new("TextBox")
         copyBox.Name = "CopyLinkBox"
@@ -12440,40 +15251,55 @@ mainFrame.CopyLinkButton.Parent then mainFrame.CopyLinkButton.Text =
             or "Link selected — press Ctrl+C to copy.",
         THEME.accent2
     )
-
     task.defer(function()
         if not copyBox.Parent or not copyBox.Visible then
             return
         end
-
         copyBox:CaptureFocus()
         copyBox.SelectionStart = 1
         copyBox.CursorPosition = #copyBox.Text + 1
     end)
-
 end)
 
-minimizeButton.Activated:Connect(function() setCollapsed(not collapsed)
-end)
+MobileSupport.minimizeButton.Activated:Connect(function() setCollapsed(not collapsed) end)
+MobileSupport.closeButton.Activated:Connect(function() setMenuVisible(false) end)
+MobileSupport.launcherButton.Activated:Connect(function() setMenuVisible(true) end)
 
-closeButton.Activated:Connect(function() setMenuVisible(false) end)
-
-launcherButton.Activated:Connect(function() setMenuVisible(true) end)
-
-HUB.trackConnection(UserInputService.InputBegan:Connect(function(input, processed) if
-processed then return end
-
+HUB.trackConnection(UserInputService.InputBegan:Connect(function(input, processed)
+    if processed or UserInputService:GetFocusedTextBox() then
+        return
+    end
     if input.KeyCode == Enum.KeyCode.H then
         setMenuVisible(not menuVisible)
     elseif input.KeyCode == Enum.KeyCode.G then
         startAnalysis()
+    elseif activeTab == "Review" and menuVisible and EngineCore.ReviewSystem and #EngineCore.ReviewSystem.moves > 0 then
+        if input.KeyCode == Enum.KeyCode.Left then
+            EngineCore.ReviewSystem.stepToPly((EngineCore.ReviewSystem.viewPly or 0) - 1)
+        elseif input.KeyCode == Enum.KeyCode.Right then
+            EngineCore.ReviewSystem.stepToPly((EngineCore.ReviewSystem.viewPly or 0) + 1)
+        elseif input.KeyCode == Enum.KeyCode.Home then
+            EngineCore.ReviewSystem.stepToPly(0)
+        elseif input.KeyCode == Enum.KeyCode.End then
+            EngineCore.ReviewSystem.stepToPly(#EngineCore.ReviewSystem.moves)
+        end
     end
-
 end))
 
 HUB.registerCleanup(function()
     EngineCore.analysisGeneration += 1
     EngineCore.cancelPonder(true)
+    if EngineCore.ReviewSystem then
+        EngineCore.ReviewSystem.stopReview()
+        EngineCore.ReviewSystem.clearLiveVisuals(true)
+    end
+    if EngineCore.ReviewAnimator then
+        EngineCore.ReviewAnimator.clearBoardVisuals()
+        EngineCore.ReviewAnimator.clearLiveVisuals()
+    end
+    if EngineCore.DockedEvalBar then
+        EngineCore.DockedEvalBar.destroy()
+    end
     hideBoardEffects()
     if MobileSupport.responsiveViewportConnection then
         pcall(function() MobileSupport.responsiveViewportConnection:Disconnect() end)
@@ -12493,86 +15319,120 @@ HUB.registerCleanup(function()
         pcall(function() EngineCore.ranked2DOverlay:Destroy() end)
         EngineCore.ranked2DOverlay = nil
     end
+    if EngineCore.reviewOverlayGui then
+        pcall(function() EngineCore.reviewOverlayGui:Destroy() end)
+        EngineCore.reviewOverlayGui = nil
+    end
+    if EngineCore.liveReviewOverlayGui then
+        pcall(function() EngineCore.liveReviewOverlayGui:Destroy() end)
+        EngineCore.liveReviewOverlayGui = nil
+    end
     if screenGui then
         pcall(function() screenGui:Destroy() end)
     end
 end)
 
-task.spawn(function() while HUB.alive() and screenGui.Parent do
-task.wait(AUTO_SCAN_INTERVAL)
+HUB.trackConnection(screenGui.Destroying:Connect(function()
+    if type(GENV.__Claude5ChessClubShutdown) == "function" then
+        GENV.__Claude5ChessClubShutdown()
+    end
+end))
+
+task.spawn(function()
+    while HUB.alive() and screenGui.Parent do
+        task.wait(AUTO_SCAN_INTERVAL)
 
         MobileSupport.refreshDetectedSide(false)
+        if EngineCore.DockedEvalBar then
+            EngineCore.DockedEvalBar.syncGeometry()
+        end
+
+        local geomSig = EngineCore.get2DBoardGeometrySignature()
+        if geomSig ~= EngineCore.lastBoardGeomKey then
+            EngineCore.lastBoardGeomKey = geomSig
+            if EngineCore.ReviewSystem and EngineCore.ReviewSystem.active then
+                EngineCore.ReviewSystem.syncBoardForCurrentPly()
+            else
+                if lastCandidates[previewedCandidateIndex] and lastTableData then
+                    showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
+                    EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+                elseif EngineCore.premove.move and lastTableData then
+                    EngineCore.refreshPremoveArrow()
+                end
+                if EngineCore.ReviewSystem then
+                    EngineCore.ReviewSystem.renderCurrentLiveAnnotation(false)
+                end
+            end
+        end
 
         local watchActive = MobileSupport.suggestionWatchActive
             and not MobileSupport.suggestionResolved
             and not MobileSupport.staleSuggestionWarningShown
-        local shouldObserve = aiEnabled
-            and (autoEnabled or analyzing or watchActive or EngineCore.ponderEnabled)
+        local aiObserve = aiEnabled and (autoEnabled or analyzing or watchActive or EngineCore.ponderEnabled)
+        local liveReviewObserve = EngineCore.ReviewSystem and EngineCore.ReviewSystem.liveEnabled == true
+        local evalBarObserve = EngineCore.DockedEvalBar and EngineCore.DockedEvalBar.enabled == true
 
-        if shouldObserve then
+        if aiObserve or liveReviewObserve or evalBarObserve then
             local tableData = findNearestChessTable()
+            local board, diagnostics
             if tableData then
-                local board, diagnostics = readBoard(tableData)
-                if diagnostics and diagnostics.valid
-                    and diagnostics.mappedPieces > 0
-                    and hasBothKings(board) then
-                    local rawPositionKey = EngineCore.getTableIdentity(tableData)
-                        .. "|"
-                        .. BoardTracker.pieceHash(board)
+                board, diagnostics = readBoard(tableData)
+            else
+                board, diagnostics = BoardTracker.read2DBoard()
+            end
 
-                    if rawPositionKey == EngineCore.pendingBoardPositionKey then
-                        EngineCore.pendingBoardStableScans += 1
-                    else
-                        local previousPending = EngineCore.pendingBoardPositionKey
-                        EngineCore.pendingBoardPositionKey = rawPositionKey
-                        EngineCore.pendingBoardStableScans = 1
-                        lastAnalyzedSignature = nil
+            if board and diagnostics and diagnostics.valid
+                and diagnostics.mappedPieces > 0
+                and hasBothKings(board) then
+                local identityPrefix = tableData and EngineCore.getTableIdentity(tableData) or "2DBoard"
+                local rawPositionKey = identityPrefix .. "|" .. BoardTracker.pieceHash(board)
 
-                        if previousPending and rawPositionKey ~= previousPending then
-                            if EngineCore.activeAnalysisPositionKey then
-                                EngineCore.abortActiveAnalysis(true)
-                            else
-                                hideBoardEffects()
-                            end
-                            EngineCore.committedVisualPositionKey = nil
-                            EngineCore.committedVisualMoveKey = nil
-                            lastCandidates = {}
-                            lastSearchInfo = nil
-                            local pendingPremove = EngineCore.premove.uci
-                            EngineCore.cancelPonder(true)
-                            if pendingPremove then
-                                EngineCore.revalidatePremove(pendingPremove, board, selectedSide, function(text, color)
-                                    setStatus(text, color)
-                                end)
-                            end
-                            MobileSupport.clearSuggestionWatch()
-                            watchActive = false
-                            setStatus(
-                                "Board changed — validating the live GUI position...",
-                                THEME.warning
-                            )
+                if rawPositionKey == EngineCore.pendingBoardPositionKey then
+                    EngineCore.pendingBoardStableScans += 1
+                else
+                    local previousPending = EngineCore.pendingBoardPositionKey
+                    EngineCore.pendingBoardPositionKey = rawPositionKey
+                    EngineCore.pendingBoardStableScans = 1
+                    lastAnalyzedSignature = nil
+
+                    if previousPending and rawPositionKey ~= previousPending then
+                        if EngineCore.activeAnalysisPositionKey then
+                            EngineCore.abortActiveAnalysis(true)
+                        else
+                            hideBoardEffects()
+                        end
+                        EngineCore.committedVisualPositionKey = nil
+                        EngineCore.committedVisualMoveKey = nil
+                        lastCandidates = {}
+                        lastSearchInfo = nil
+                        local pendingPremove = EngineCore.premove.uci
+                        EngineCore.cancelPonder(true)
+                        if pendingPremove and aiEnabled then
+                            EngineCore.revalidatePremove(pendingPremove, board, selectedSide, function(text, color)
+                                setStatus(text, color)
+                            end)
+                        end
+                        MobileSupport.clearSuggestionWatch()
+                        watchActive = false
+                        if aiObserve then
+                            setStatus("Board changed — validating the live GUI position...", THEME.warning)
                         end
                     end
+                end
 
-                    local clockTurn = BoardTracker.sampleClockTurn(tableData)
+                local clockTurn = tableData and BoardTracker.sampleClockTurn(tableData) or nil
+                if EngineCore.pendingBoardStableScans >= BoardTracker.getRequiredStableScans() then
+                    BoardTracker.observeBoard(board, clockTurn, tableData and tableData.model or nil)
 
-                    if EngineCore.pendingBoardStableScans
-                        >= EngineCore.requiredStableBoardScans then
-                        BoardTracker.observeBoard(
-                            board,
-                            clockTurn,
-                            tableData.model
-                        )
+                    if EngineCore.ReviewSystem then
+                        EngineCore.ReviewSystem.onLiveSessionTick(BoardTracker.getSessionData(selectedSide))
+                    end
 
+                    if aiObserve and tableData then
                         local observedTurn = BoardTracker.getSideToMove(selectedSide)
-                        local positionKey = EngineCore.positionKey(
-                            tableData,
-                            board,
-                            observedTurn
-                        )
+                        local positionKey = EngineCore.positionKey(tableData, board, observedTurn)
 
-                        if EngineCore.lastObservedPositionKey
-                            and positionKey ~= EngineCore.lastObservedPositionKey then
+                        if EngineCore.lastObservedPositionKey and positionKey ~= EngineCore.lastObservedPositionKey then
                             EngineCore.lastObservedPositionKey = positionKey
                             lastAnalyzedSignature = nil
                         elseif not EngineCore.lastObservedPositionKey then
@@ -12589,23 +15449,17 @@ task.wait(AUTO_SCAN_INTERVAL)
                             and BoardTracker.confirmedTurn ~= selectedSide then
                             EngineCore.onOpponentTurn(tableData, board, positionKey, selectedSide, engineMode)
                         elseif EngineCore.premove.move
-                            and (not BoardTracker.confirmedTurn
-                                or BoardTracker.confirmedTurn == selectedSide) then
+                            and (not BoardTracker.confirmedTurn or BoardTracker.confirmedTurn == selectedSide) then
                             EngineCore.clearPremove()
                         end
 
                         if autoEnabled
                             and not analyzing
-                            and (not BoardTracker.confirmedTurn
-                                or BoardTracker.confirmedTurn == selectedSide) then
+                            and (not BoardTracker.confirmedTurn or BoardTracker.confirmedTurn == selectedSide) then
                             local signature = positionKey
-                                .. "|"
-                                .. engineMode
-                                .. "|"
-                                .. EngineCore.enginePreference
-                                .. "|"
-                                .. EngineCore.eloSkill
-
+                                .. "|" .. engineMode
+                                .. "|" .. EngineCore.enginePreference
+                                .. "|" .. EngineCore.eloSkill
                             if signature ~= lastAnalyzedSignature then
                                 startAnalysis()
                             end
@@ -12615,20 +15469,33 @@ task.wait(AUTO_SCAN_INTERVAL)
             end
         end
     end
-
 end)
 
-selectTab("Analyze") updateSideButtons() updateModeButtons()
-updateEnginePreferenceButton() updateEloSkillButton()
-updateAutoButtons() updateAIButton() updateEffectButtons()
-clearMoveRows() setEvaluationBar(0) setMenuVisible(true)
+selectTab("Analyze")
+updateSideButtons()
+updateModeButtons()
+updateEnginePreferenceButton()
+updateEloSkillButton()
+updateAutoButtons()
+updateAIButton()
+updateEffectButtons()
+updateClaudeButtons()
+if EngineCore.ReviewSystem and type(EngineCore.ReviewSystem.onLiveUiRefresh) == "function" then
+    EngineCore.ReviewSystem.onLiveUiRefresh()
+end
+clearMoveRows()
+setEvaluationBar(0)
+setMenuVisible(true)
 
 print(
-    "[Claude 5.1 Gemini Edition Chess Club] Initialized successfully —",
+    "[Claude 6 Gemini Edition Chess Club] Initialized successfully —",
     "Engine:", Claude1.NAME .. " v" .. Claude1.VERSION,
-    "| Side:", selectedSide,
     "| Mode:", engineMode,
     "| Style:", EngineCore.enginePreference,
     "| Elo Skill:", EngineCore.eloSkill,
-    "| Hotkeys: H = menu, G = analyze"
+    "| FairPlay:", EngineCore.FairPlay and EngineCore.FairPlay.mode or "Off",
+    "| LiveReview:", EngineCore.ReviewSystem and tostring(EngineCore.ReviewSystem.liveEnabled ~= false) or "false",
+    "| DockedEvalBar:", EngineCore.DockedEvalBar and tostring(EngineCore.DockedEvalBar.enabled ~= false) or "false",
+    "| Gambits (Any Style):", tostring(EngineCore.allowGambitsAnyStyle ~= false),
+    "| Hotkeys: H = menu, G = analyze, Left/Right = review"
 )

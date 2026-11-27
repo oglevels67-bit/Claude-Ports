@@ -6324,7 +6324,7 @@ function RoChessAdapter.pushEval(session, hubScore, forceReview)
 end
 
 -- ============================================================================
--- EngineCore & OpeningBook (Claude 5.2 Gemini Architecture)
+-- EngineCore & OpeningBook (Claude 6 Gemini Architecture)
 -- ============================================================================
 local EngineCore = {}
 EngineCore.allowGambitsAnyStyle = true
@@ -7260,7 +7260,7 @@ function EngineCore.getPlannedAnalysis(board, selectedSide, modeName)
         planned = true,
         opening = entry.opening,
         gambit = entry.gambit,
-        provider = "Claude 5.2 Gemini (cached)",
+        provider = "Claude 6 Gemini (cached)",
     }
 end
 
@@ -7334,7 +7334,7 @@ function EngineCore.rememberAnalysis(board, selectedSide, modeName, candidates, 
 end
 
 -- ============================================================================
--- Claude 5.2 Gemini Edition: FairPlay Layer, ReviewAnimator, & Stockfish ReviewSystem
+-- Claude 6 Gemini Edition: FairPlay Layer, ReviewAnimator, & Live/Post-Game ReviewSystem
 -- ============================================================================
 do
     local FairPlay = {
@@ -10694,83 +10694,83 @@ do
     }
 end
 
-local minimizeButton = createButton(header, "Minimize", "—", UDim2.new(1, -82, 0, 18), UDim2.fromOffset(28, 28), THEME.surface3)
-minimizeButton.TextSize = 17
-minimizeButton.ZIndex = 4
+MobileSupport.minimizeButton = createButton(header, "Minimize", "—", UDim2.new(1, -82, 0, 18), UDim2.fromOffset(28, 28), THEME.surface3)
+MobileSupport.minimizeButton.TextSize = 17
+MobileSupport.minimizeButton.ZIndex = 4
 
-local closeButton = createButton(header, "Close", "×", UDim2.new(1, -46, 0, 18), UDim2.fromOffset(28, 28), Color3.fromRGB(105, 46, 65))
-closeButton.TextSize = 16
-closeButton.ZIndex = 4
+MobileSupport.closeButton = createButton(header, "Close", "×", UDim2.new(1, -46, 0, 18), UDim2.fromOffset(28, 28), Color3.fromRGB(105, 46, 65))
+MobileSupport.closeButton.TextSize = 16
+MobileSupport.closeButton.ZIndex = 4
 
-local tabBar = Instance.new("Frame")
-tabBar.Name = "Tabs"
-tabBar.Position = UDim2.fromOffset(14, 72)
-tabBar.Size = UDim2.new(1, -28, 0, 34)
-tabBar.BackgroundTransparency = 1
-tabBar.Parent = mainFrame
+MobileSupport.tabBar = Instance.new("Frame")
+MobileSupport.tabBar.Name = "Tabs"
+MobileSupport.tabBar.Position = UDim2.fromOffset(14, 72)
+MobileSupport.tabBar.Size = UDim2.new(1, -28, 0, 34)
+MobileSupport.tabBar.BackgroundTransparency = 1
+MobileSupport.tabBar.Parent = mainFrame
 
-local analyzeTab = createButton(tabBar, "AnalyzeTab", "ANALYZE", UDim2.fromOffset(0, 0), UDim2.new(0.25, -4, 1, 0), THEME.accent)
-local threatsTab = createButton(tabBar, "ThreatsTab", "THREATS", UDim2.new(0.25, 2, 0, 0), UDim2.new(0.25, -4, 1, 0), THEME.surface2)
-MobileSupport.reviewTab = createButton(tabBar, "ReviewTab", "REVIEW", UDim2.new(0.50, 2, 0, 0), UDim2.new(0.25, -4, 1, 0), THEME.surface2)
-local settingsTab = createButton(tabBar, "SettingsTab", "SETTINGS", UDim2.new(0.75, 2, 0, 0), UDim2.new(0.25, -2, 1, 0), THEME.surface2)
+MobileSupport.analyzeTab = createButton(MobileSupport.tabBar, "AnalyzeTab", "ANALYZE", UDim2.fromOffset(0, 0), UDim2.new(0.25, -4, 1, 0), THEME.accent)
+MobileSupport.threatsTab = createButton(MobileSupport.tabBar, "ThreatsTab", "THREATS", UDim2.new(0.25, 2, 0, 0), UDim2.new(0.25, -4, 1, 0), THEME.surface2)
+MobileSupport.reviewTab = createButton(MobileSupport.tabBar, "ReviewTab", "REVIEW", UDim2.new(0.50, 2, 0, 0), UDim2.new(0.25, -4, 1, 0), THEME.surface2)
+MobileSupport.settingsTab = createButton(MobileSupport.tabBar, "SettingsTab", "SETTINGS", UDim2.new(0.75, 2, 0, 0), UDim2.new(0.25, -2, 1, 0), THEME.surface2)
 
-local contentHolder = Instance.new("ScrollingFrame")
-contentHolder.Name = "Content"
-contentHolder.Position = UDim2.fromOffset(14, 114)
-contentHolder.Size = UDim2.new(1, -28, 0, 434)
-contentHolder.BackgroundTransparency = 1
-contentHolder.BorderSizePixel = 0
-contentHolder.CanvasSize = UDim2.fromOffset(0, 434)
-contentHolder.AutomaticCanvasSize = Enum.AutomaticSize.None
-contentHolder.ScrollingDirection = Enum.ScrollingDirection.Y
-contentHolder.ScrollBarThickness = 4
-contentHolder.ScrollBarImageColor3 = THEME.accent2
-contentHolder.ScrollBarImageTransparency = 0.25
-contentHolder.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
-contentHolder.ClipsDescendants = true
-contentHolder.Parent = mainFrame
+MobileSupport.contentHolder = Instance.new("ScrollingFrame")
+MobileSupport.contentHolder.Name = "Content"
+MobileSupport.contentHolder.Position = UDim2.fromOffset(14, 114)
+MobileSupport.contentHolder.Size = UDim2.new(1, -28, 0, 434)
+MobileSupport.contentHolder.BackgroundTransparency = 1
+MobileSupport.contentHolder.BorderSizePixel = 0
+MobileSupport.contentHolder.CanvasSize = UDim2.fromOffset(0, 434)
+MobileSupport.contentHolder.AutomaticCanvasSize = Enum.AutomaticSize.None
+MobileSupport.contentHolder.ScrollingDirection = Enum.ScrollingDirection.Y
+MobileSupport.contentHolder.ScrollBarThickness = 4
+MobileSupport.contentHolder.ScrollBarImageColor3 = THEME.accent2
+MobileSupport.contentHolder.ScrollBarImageTransparency = 0.25
+MobileSupport.contentHolder.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+MobileSupport.contentHolder.ClipsDescendants = true
+MobileSupport.contentHolder.Parent = mainFrame
 
-local analyzePage = Instance.new("Frame")
-analyzePage.Name = "AnalyzePage"
-analyzePage.Size = UDim2.new(1, 0, 0, 434)
-analyzePage.BackgroundTransparency = 1
-analyzePage.Parent = contentHolder
+MobileSupport.analyzePage = Instance.new("Frame")
+MobileSupport.analyzePage.Name = "AnalyzePage"
+MobileSupport.analyzePage.Size = UDim2.new(1, 0, 0, 434)
+MobileSupport.analyzePage.BackgroundTransparency = 1
+MobileSupport.analyzePage.Parent = MobileSupport.contentHolder
 
-local threatsPage = Instance.new("Frame")
-threatsPage.Name = "ThreatsPage"
-threatsPage.Size = UDim2.new(1, 0, 0, 434)
-threatsPage.BackgroundTransparency = 1
-threatsPage.Visible = false
-threatsPage.Parent = contentHolder
+MobileSupport.threatsPage = Instance.new("Frame")
+MobileSupport.threatsPage.Name = "ThreatsPage"
+MobileSupport.threatsPage.Size = UDim2.new(1, 0, 0, 434)
+MobileSupport.threatsPage.BackgroundTransparency = 1
+MobileSupport.threatsPage.Visible = false
+MobileSupport.threatsPage.Parent = MobileSupport.contentHolder
 
 MobileSupport.reviewPage = Instance.new("Frame")
 MobileSupport.reviewPage.Name = "ReviewPage"
 MobileSupport.reviewPage.Size = UDim2.new(1, 0, 0, 434)
 MobileSupport.reviewPage.BackgroundTransparency = 1
 MobileSupport.reviewPage.Visible = false
-MobileSupport.reviewPage.Parent = contentHolder
+MobileSupport.reviewPage.Parent = MobileSupport.contentHolder
 
-local settingsPage = Instance.new("Frame")
-settingsPage.Name = "SettingsPage"
-settingsPage.Size = UDim2.new(1, 0, 0, 718)
-settingsPage.BackgroundTransparency = 1
-settingsPage.Visible = false
-settingsPage.Parent = contentHolder
+MobileSupport.settingsPage = Instance.new("Frame")
+MobileSupport.settingsPage.Name = "SettingsPage"
+MobileSupport.settingsPage.Size = UDim2.new(1, 0, 0, 718)
+MobileSupport.settingsPage.BackgroundTransparency = 1
+MobileSupport.settingsPage.Visible = false
+MobileSupport.settingsPage.Parent = MobileSupport.contentHolder
 
 MobileSupport.controlRow = Instance.new("Frame")
 MobileSupport.controlRow.Size = UDim2.new(1, 0, 0, 34)
 MobileSupport.controlRow.BackgroundTransparency = 1
-MobileSupport.controlRow.Parent = analyzePage
+MobileSupport.controlRow.Parent = MobileSupport.analyzePage
 
-local aiButton = createButton(MobileSupport.controlRow, "AIButton", "AI: ON", UDim2.fromOffset(0, 0), UDim2.new(0.22, -4, 1, 0), THEME.success)
-local sideButton = createButton(MobileSupport.controlRow, "SideButton", "SIDE: WHITE", UDim2.new(0.22, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), Color3.fromRGB(196, 200, 216))
-sideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
-local modeButton = createButton(MobileSupport.controlRow, "ModeButton", "MODE: BLITZ", UDim2.new(0.50, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), THEME.accent)
-local autoButton = createButton(MobileSupport.controlRow, "AutoButton", "AUTO: OFF", UDim2.new(0.78, 3, 0, 0), UDim2.new(0.22, -3, 1, 0), THEME.surface2)
+MobileSupport.aiButton = createButton(MobileSupport.controlRow, "AIButton", "AI: ON", UDim2.fromOffset(0, 0), UDim2.new(0.22, -4, 1, 0), THEME.success)
+MobileSupport.sideButton = createButton(MobileSupport.controlRow, "SideButton", "SIDE: WHITE", UDim2.new(0.22, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), Color3.fromRGB(196, 200, 216))
+MobileSupport.sideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
+MobileSupport.modeButton = createButton(MobileSupport.controlRow, "ModeButton", "MODE: BLITZ", UDim2.new(0.50, 3, 0, 0), UDim2.new(0.28, -4, 1, 0), THEME.accent)
+MobileSupport.autoButton = createButton(MobileSupport.controlRow, "AutoButton", "AUTO: OFF", UDim2.new(0.78, 3, 0, 0), UDim2.new(0.22, -3, 1, 0), THEME.surface2)
 
-local openingLabel = createLabel(analyzePage, "Opening", "Opening: waiting for RoChess session", UDim2.fromOffset(2, 38), UDim2.new(1, -4, 0, 20), 12, THEME.muted, Enum.Font.GothamMedium)
+MobileSupport.openingLabel = createLabel(MobileSupport.analyzePage, "Opening", "Opening: waiting for RoChess session", UDim2.fromOffset(2, 38), UDim2.new(1, -4, 0, 20), 12, THEME.muted, Enum.Font.GothamMedium)
 
-MobileSupport.evaluationPanel = createPanel(analyzePage, "EvaluationPanel", UDim2.fromOffset(0, 62), UDim2.new(1, 0, 0, 62))
+MobileSupport.evaluationPanel = createPanel(MobileSupport.analyzePage, "EvaluationPanel", UDim2.fromOffset(0, 62), UDim2.new(1, 0, 0, 62))
 MobileSupport.evaluationTitle = createLabel(MobileSupport.evaluationPanel, "EvaluationTitle", "POSITION EVALUATION", UDim2.fromOffset(12, 6), UDim2.fromOffset(146, 18), 10, THEME.muted, Enum.Font.GothamBold)
 
 do
@@ -10779,46 +10779,46 @@ do
     MobileSupport.winPctLabel = wp
 end
 
-local evaluationText = createLabel(MobileSupport.evaluationPanel, "EvaluationText", "EQUAL", UDim2.new(1, -170, 0, 6), UDim2.fromOffset(158, 18), 11, THEME.text, Enum.Font.GothamBold)
-evaluationText.TextXAlignment = Enum.TextXAlignment.Right
+MobileSupport.evaluationText = createLabel(MobileSupport.evaluationPanel, "EvaluationText", "EQUAL", UDim2.new(1, -170, 0, 6), UDim2.fromOffset(158, 18), 11, THEME.text, Enum.Font.GothamBold)
+MobileSupport.evaluationText.TextXAlignment = Enum.TextXAlignment.Right
 
-local evaluationBar = Instance.new("Frame")
-evaluationBar.Position = UDim2.fromOffset(12, 32)
-evaluationBar.Size = UDim2.new(1, -24, 0, 16)
-evaluationBar.BackgroundColor3 = THEME.blackBar
-evaluationBar.BorderSizePixel = 0
-evaluationBar.ClipsDescendants = true
-evaluationBar.Parent = MobileSupport.evaluationPanel
-addCorner(evaluationBar, 8)
+MobileSupport.evaluationBar = Instance.new("Frame")
+MobileSupport.evaluationBar.Position = UDim2.fromOffset(12, 32)
+MobileSupport.evaluationBar.Size = UDim2.new(1, -24, 0, 16)
+MobileSupport.evaluationBar.BackgroundColor3 = THEME.blackBar
+MobileSupport.evaluationBar.BorderSizePixel = 0
+MobileSupport.evaluationBar.ClipsDescendants = true
+MobileSupport.evaluationBar.Parent = MobileSupport.evaluationPanel
+addCorner(MobileSupport.evaluationBar, 8)
 
-local whiteEvaluationFill = Instance.new("Frame")
-whiteEvaluationFill.Position = UDim2.fromScale(0.5, 0)
-whiteEvaluationFill.Size = UDim2.fromScale(0.5, 1)
-whiteEvaluationFill.BackgroundColor3 = THEME.whiteBar
-whiteEvaluationFill.BorderSizePixel = 0
-whiteEvaluationFill.Parent = evaluationBar
+MobileSupport.whiteEvaluationFill = Instance.new("Frame")
+MobileSupport.whiteEvaluationFill.Position = UDim2.fromScale(0.5, 0)
+MobileSupport.whiteEvaluationFill.Size = UDim2.fromScale(0.5, 1)
+MobileSupport.whiteEvaluationFill.BackgroundColor3 = THEME.whiteBar
+MobileSupport.whiteEvaluationFill.BorderSizePixel = 0
+MobileSupport.whiteEvaluationFill.Parent = MobileSupport.evaluationBar
 
-local evaluationMarker = Instance.new("Frame")
-evaluationMarker.AnchorPoint = Vector2.new(0.5, 0)
-evaluationMarker.Position = UDim2.fromScale(0.5, 0)
-evaluationMarker.Size = UDim2.fromOffset(2, 16)
-evaluationMarker.BackgroundColor3 = THEME.accent2
-evaluationMarker.BorderSizePixel = 0
-evaluationMarker.Parent = evaluationBar
+MobileSupport.evaluationMarker = Instance.new("Frame")
+MobileSupport.evaluationMarker.AnchorPoint = Vector2.new(0.5, 0)
+MobileSupport.evaluationMarker.Position = UDim2.fromScale(0.5, 0)
+MobileSupport.evaluationMarker.Size = UDim2.fromOffset(2, 16)
+MobileSupport.evaluationMarker.BackgroundColor3 = THEME.accent2
+MobileSupport.evaluationMarker.BorderSizePixel = 0
+MobileSupport.evaluationMarker.Parent = MobileSupport.evaluationBar
 
-MobileSupport.bestMovePanel = createPanel(analyzePage, "BestMovePanel", UDim2.fromOffset(0, 132), UDim2.new(1, 0, 0, 80))
+MobileSupport.bestMovePanel = createPanel(MobileSupport.analyzePage, "BestMovePanel", UDim2.fromOffset(0, 132), UDim2.new(1, 0, 0, 80))
 MobileSupport.bestBadge = createLabel(MobileSupport.bestMovePanel, "Badge", "BEST MOVE", UDim2.fromOffset(13, 6), UDim2.fromOffset(140, 16), 10, THEME.success, Enum.Font.GothamBold)
-local bestMoveText = createLabel(MobileSupport.bestMovePanel, "BestMove", "-- → --", UDim2.fromOffset(13, 21), UDim2.fromOffset(216, 30), 23, THEME.text, Enum.Font.GothamBold)
-local bestNotationText = createLabel(MobileSupport.bestMovePanel, "BestNotation", "--", UDim2.new(1, -104, 0, 20), UDim2.fromOffset(88, 30), 22, THEME.accent2, Enum.Font.GothamBold)
-bestNotationText.TextXAlignment = Enum.TextXAlignment.Right
-local expectedReplyText = createLabel(MobileSupport.bestMovePanel, "ExpectedReply", "Expected reply: --", UDim2.fromOffset(13, 52), UDim2.new(1, -26, 0, 20), 11, THEME.muted, Enum.Font.Gotham)
+MobileSupport.bestMoveText = createLabel(MobileSupport.bestMovePanel, "BestMove", "-- → --", UDim2.fromOffset(13, 21), UDim2.fromOffset(216, 30), 23, THEME.text, Enum.Font.GothamBold)
+MobileSupport.bestNotationText = createLabel(MobileSupport.bestMovePanel, "BestNotation", "--", UDim2.new(1, -104, 0, 20), UDim2.fromOffset(88, 30), 22, THEME.accent2, Enum.Font.GothamBold)
+MobileSupport.bestNotationText.TextXAlignment = Enum.TextXAlignment.Right
+MobileSupport.expectedReplyText = createLabel(MobileSupport.bestMovePanel, "ExpectedReply", "Expected reply: --", UDim2.fromOffset(13, 52), UDim2.new(1, -26, 0, 20), 11, THEME.muted, Enum.Font.Gotham)
 
-MobileSupport.topMovesTitle = createLabel(analyzePage, "TopMovesTitle", "TOP 3 CHOICES — click one to preview it", UDim2.fromOffset(2, 218), UDim2.new(1, -4, 0, 16), 10, THEME.muted, Enum.Font.GothamBold)
+MobileSupport.topMovesTitle = createLabel(MobileSupport.analyzePage, "TopMovesTitle", "TOP 3 CHOICES — click one to preview it", UDim2.fromOffset(2, 218), UDim2.new(1, -4, 0, 16), 10, THEME.muted, Enum.Font.GothamBold)
 
-local moveRows = {}
+MobileSupport.moveRows = {}
 for index = 1, TOP_MOVE_COUNT do
     local row = createButton(
-        analyzePage,
+        MobileSupport.analyzePage,
         "MoveRow" .. tostring(index),
         tostring(index) .. ". Waiting for analysis...",
         UDim2.fromOffset(0, 238 + (index - 1) * 38),
@@ -10828,11 +10828,11 @@ for index = 1, TOP_MOVE_COUNT do
     row.TextXAlignment = Enum.TextXAlignment.Left
     row.TextSize = 11
     row.Text = " " .. row.Text
-    moveRows[index] = row
+    MobileSupport.moveRows[index] = row
 end
 
 do
-    local livePanel = createPanel(analyzePage, "LiveReviewHud", UDim2.fromOffset(0, 354), UDim2.new(1, 0, 0, 32))
+    local livePanel = createPanel(MobileSupport.analyzePage, "LiveReviewHud", UDim2.fromOffset(0, 354), UDim2.new(1, 0, 0, 32))
     livePanel.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
     local badge = Instance.new("TextLabel")
     badge.Name = "LiveBadge"
@@ -10855,37 +10855,37 @@ do
     }
 end
 
-local analyzeButton = createButton(analyzePage, "AnalyzeButton", "ANALYZE LIVE BOARD", UDim2.fromOffset(0, 392), UDim2.new(1, 0, 0, 38), THEME.accent)
-analyzeButton.TextSize = 13
+MobileSupport.analyzeButton = createButton(MobileSupport.analyzePage, "AnalyzeButton", "ANALYZE LIVE BOARD", UDim2.fromOffset(0, 392), UDim2.new(1, 0, 0, 38), THEME.accent)
+MobileSupport.analyzeButton.TextSize = 13
 
 MobileSupport.analyzeGradient = Instance.new("UIGradient")
 MobileSupport.analyzeGradient.Color = ColorSequence.new(THEME.accent, THEME.accent2)
-MobileSupport.analyzeGradient.Parent = analyzeButton
+MobileSupport.analyzeGradient.Parent = MobileSupport.analyzeButton
 
-MobileSupport.threatHeader = createLabel(threatsPage, "ThreatHeader", "TACTICAL THREAT SCANNER", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
-MobileSupport.checkPanel = createPanel(threatsPage, "CheckPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 48))
-local checkStatusLabel = createLabel(MobileSupport.checkPanel, "CheckStatus", "King status: waiting for scan", UDim2.fromOffset(13, 0), UDim2.new(1, -26, 1, 0), 13, THEME.muted, Enum.Font.GothamBold)
+MobileSupport.threatHeader = createLabel(MobileSupport.threatsPage, "ThreatHeader", "TACTICAL THREAT SCANNER", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
+MobileSupport.checkPanel = createPanel(MobileSupport.threatsPage, "CheckPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 48))
+MobileSupport.checkStatusLabel = createLabel(MobileSupport.checkPanel, "CheckStatus", "King status: waiting for scan", UDim2.fromOffset(13, 0), UDim2.new(1, -26, 1, 0), 13, THEME.muted, Enum.Font.GothamBold)
 
-MobileSupport.hangingPanel = createPanel(threatsPage, "HangingPanel", UDim2.fromOffset(0, 87), UDim2.new(0.49, 0, 0, 142))
+MobileSupport.hangingPanel = createPanel(MobileSupport.threatsPage, "HangingPanel", UDim2.fromOffset(0, 87), UDim2.new(0.49, 0, 0, 142))
 createLabel(MobileSupport.hangingPanel, "Title", "HANGING PIECES", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.danger, Enum.Font.GothamBold)
-local hangingText = createLabel(MobileSupport.hangingPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11, THEME.text, Enum.Font.Gotham)
-hangingText.TextWrapped = true
-hangingText.TextYAlignment = Enum.TextYAlignment.Top
+MobileSupport.hangingText = createLabel(MobileSupport.hangingPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11, THEME.text, Enum.Font.Gotham)
+MobileSupport.hangingText.TextWrapped = true
+MobileSupport.hangingText.TextYAlignment = Enum.TextYAlignment.Top
 
-MobileSupport.attackedPanel = createPanel(threatsPage, "AttackedPanel", UDim2.new(0.51, 0, 0, 87), UDim2.new(0.49, 0, 0, 142))
+MobileSupport.attackedPanel = createPanel(MobileSupport.threatsPage, "AttackedPanel", UDim2.new(0.51, 0, 0, 87), UDim2.new(0.49, 0, 0, 142))
 createLabel(MobileSupport.attackedPanel, "Title", "UNDER ATTACK", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.warning, Enum.Font.GothamBold)
-local attackedText = createLabel(MobileSupport.attackedPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11, THEME.text, Enum.Font.Gotham)
-attackedText.TextWrapped = true
-attackedText.TextYAlignment = Enum.TextYAlignment.Top
+MobileSupport.attackedText = createLabel(MobileSupport.attackedPanel, "Body", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 1, -36), 11, THEME.text, Enum.Font.Gotham)
+MobileSupport.attackedText.TextWrapped = true
+MobileSupport.attackedText.TextYAlignment = Enum.TextYAlignment.Top
 
-MobileSupport.capturePanel = createPanel(threatsPage, "CapturePanel", UDim2.fromOffset(0, 237), UDim2.new(1, 0, 0, 72))
+MobileSupport.capturePanel = createPanel(MobileSupport.threatsPage, "CapturePanel", UDim2.fromOffset(0, 237), UDim2.new(1, 0, 0, 72))
 createLabel(MobileSupport.capturePanel, "Title", "BEST AVAILABLE CAPTURE", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.success, Enum.Font.GothamBold)
-local bestCaptureText = createLabel(MobileSupport.capturePanel, "Capture", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 0, 30), 15, THEME.text, Enum.Font.GothamBold)
+MobileSupport.bestCaptureText = createLabel(MobileSupport.capturePanel, "Capture", "No scan yet.", UDim2.fromOffset(12, 28), UDim2.new(1, -24, 0, 30), 15, THEME.text, Enum.Font.GothamBold)
 
-MobileSupport.targetPanel = createPanel(threatsPage, "TargetPanel", UDim2.fromOffset(0, 317), UDim2.new(1, 0, 0, 77))
+MobileSupport.targetPanel = createPanel(MobileSupport.threatsPage, "TargetPanel", UDim2.fromOffset(0, 317), UDim2.new(1, 0, 0, 77))
 createLabel(MobileSupport.targetPanel, "Title", "VALUABLE ENEMY TARGETS", UDim2.fromOffset(12, 7), UDim2.new(1, -24, 0, 18), 10, THEME.accent2, Enum.Font.GothamBold)
-local targetText = createLabel(MobileSupport.targetPanel, "Targets", "No scan yet.", UDim2.fromOffset(12, 27), UDim2.new(1, -24, 0, 39), 11, THEME.text, Enum.Font.Gotham)
-targetText.TextWrapped = true
+MobileSupport.targetText = createLabel(MobileSupport.targetPanel, "Targets", "No scan yet.", UDim2.fromOffset(12, 27), UDim2.new(1, -24, 0, 39), 11, THEME.text, Enum.Font.Gotham)
+MobileSupport.targetText.TextWrapped = true
 
 do
     local rp = MobileSupport.reviewPage
@@ -10981,53 +10981,53 @@ do
     }
 end
 
-createLabel(settingsPage, "SettingsTitle", "HUB SETTINGS", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
-local settingsPanel = createPanel(settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 502))
+createLabel(MobileSupport.settingsPage, "SettingsTitle", "HUB SETTINGS", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
+MobileSupport.settingsPanel = createPanel(MobileSupport.settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 502))
 
-local settingsSideButton = createButton(settingsPanel, "SideSetting", "PLAYING COLOR: WHITE", UDim2.fromOffset(12, 12), UDim2.new(1, -24, 0, 36), Color3.fromRGB(196, 200, 216))
-settingsSideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
-local settingsModeButton = createButton(settingsPanel, "ModeSetting", "MODE: BLITZ", UDim2.fromOffset(12, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent)
-createButton(settingsPanel, "EngineSwitch", "STYLE: NORMAL", UDim2.new(0.5, 6, 0, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
-local settingsAutoButton = createButton(settingsPanel, "AutoSetting", "AUTO: OFF", UDim2.fromOffset(12, 100), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(settingsPanel, "EloSkillSwitch", "ELO SKILL: FULL", UDim2.new(0.5, 6, 0, 100), UDim2.new(0.5, -18, 0, 36), THEME.success)
-local highlightButton = createButton(settingsPanel, "HighlightSetting", "SQUARE HIGHLIGHTS: ON", UDim2.fromOffset(12, 144), UDim2.new(0.5, -18, 0, 36), THEME.success)
-local arrowButton = createButton(settingsPanel, "ArrowSetting", "MOVE ARROW: ON", UDim2.new(0.5, 6, 0, 144), UDim2.new(0.5, -18, 0, 36), THEME.success)
-createButton(settingsPanel, "RankedArrowSwitch", "TOP 3 ARROWS: OFF", UDim2.fromOffset(12, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-local resetPositionButton = createButton(settingsPanel, "ResetPosition", "RESET WINDOW", UDim2.new(0.5, 6, 0, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
-createButton(settingsPanel, "BestOnlySwitch", "BEST MOVE ONLY: OFF", UDim2.fromOffset(12, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(settingsPanel, "PonderSwitch", "PONDER: OFF", UDim2.new(0.5, 6, 0, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(settingsPanel, "PremoveSwitch", "PREMOVE: needs Ponder", UDim2.fromOffset(12, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(settingsPanel, "NewGameSwitch", "NEW GAME (CLEAR MEMORY)", UDim2.new(0.5, 6, 0, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
-createButton(settingsPanel, "CopyLogSwitch", "COPY GAME LOG", UDim2.fromOffset(12, 320), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
-createButton(settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG", UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
-createButton(settingsPanel, "FairPlaySwitch", "FAIR PLAY: OFF", UDim2.fromOffset(12, 364), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY STYLE): ON", UDim2.new(0.5, 6, 0, 364), UDim2.new(0.5, -18, 0, 36), THEME.success)
-createButton(settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF/LI)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
-createButton(settingsPanel, "FairPlayTestSwitch", "TEST FAIR PLAY", UDim2.new(0.5, 6, 0, 408), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
-createButton(settingsPanel, "LiveReviewSwitch", "LIVE REVIEW: ON", UDim2.fromOffset(12, 452), UDim2.new(1, -24, 0, 36), THEME.success)
+MobileSupport.settingsSideButton = createButton(MobileSupport.settingsPanel, "SideSetting", "PLAYING COLOR: WHITE", UDim2.fromOffset(12, 12), UDim2.new(1, -24, 0, 36), Color3.fromRGB(196, 200, 216))
+MobileSupport.settingsSideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
+MobileSupport.settingsModeButton = createButton(MobileSupport.settingsPanel, "ModeSetting", "MODE: BLITZ", UDim2.fromOffset(12, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent)
+createButton(MobileSupport.settingsPanel, "EngineSwitch", "STYLE: NORMAL", UDim2.new(0.5, 6, 0, 56), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+MobileSupport.settingsAutoButton = createButton(MobileSupport.settingsPanel, "AutoSetting", "AUTO: OFF", UDim2.fromOffset(12, 100), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "EloSkillSwitch", "ELO SKILL: FULL", UDim2.new(0.5, 6, 0, 100), UDim2.new(0.5, -18, 0, 36), THEME.success)
+MobileSupport.highlightButton = createButton(MobileSupport.settingsPanel, "HighlightSetting", "SQUARE HIGHLIGHTS: ON", UDim2.fromOffset(12, 144), UDim2.new(0.5, -18, 0, 36), THEME.success)
+MobileSupport.arrowButton = createButton(MobileSupport.settingsPanel, "ArrowSetting", "MOVE ARROW: ON", UDim2.new(0.5, 6, 0, 144), UDim2.new(0.5, -18, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "RankedArrowSwitch", "TOP 3 ARROWS: OFF", UDim2.fromOffset(12, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+MobileSupport.resetPositionButton = createButton(MobileSupport.settingsPanel, "ResetPosition", "RESET WINDOW", UDim2.new(0.5, 6, 0, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "BestOnlySwitch", "BEST MOVE ONLY: OFF", UDim2.fromOffset(12, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "PonderSwitch", "PONDER: OFF", UDim2.new(0.5, 6, 0, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "PremoveSwitch", "PREMOVE: needs Ponder", UDim2.fromOffset(12, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "NewGameSwitch", "NEW GAME (CLEAR MEMORY)", UDim2.new(0.5, 6, 0, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "CopyLogSwitch", "COPY GAME LOG", UDim2.fromOffset(12, 320), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+createButton(MobileSupport.settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG", UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "FairPlaySwitch", "FAIR PLAY: OFF", UDim2.fromOffset(12, 364), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY STYLE): ON", UDim2.new(0.5, 6, 0, 364), UDim2.new(0.5, -18, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF/LI)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
+createButton(MobileSupport.settingsPanel, "FairPlayTestSwitch", "TEST FAIR PLAY", UDim2.new(0.5, 6, 0, 408), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
+createButton(MobileSupport.settingsPanel, "LiveReviewSwitch", "LIVE REVIEW: ON", UDim2.fromOffset(12, 452), UDim2.new(1, -24, 0, 36), THEME.success)
 
-MobileSupport.modeInfoPanel = createPanel(settingsPage, "ModeInfo", UDim2.fromOffset(0, 542), UDim2.new(1, 0, 0, 168))
-local modeInfoText = createLabel(
+MobileSupport.modeInfoPanel = createPanel(MobileSupport.settingsPage, "ModeInfo", UDim2.fromOffset(0, 542), UDim2.new(1, 0, 0, 168))
+MobileSupport.modeInfoText = createLabel(
     MobileSupport.modeInfoPanel,
     "ModeInfoText",
     "CLAUDE 6 ENGINE • ProbCut + History Leaf Pruning + 32K Incremental Pawn Hash + Precomputed Tables\nINSTANT / BLITZ / DEEP • high-NPS iterative deepening with Grandmaster depth\nSTYLE • 13 styles (Normal + all styles can play gambits when enabled)\nFAIR PLAY • advisory-only natural think pacing + bounded candidate variance (Off = max strength)\nLIVE & POST-GAME REVIEW • Auto (SF/Lichess), Stockfish, Lichess Cloud, or Local C6 + Great (!) & Brilliant (!!) anims\nBOOK • 210+ named opening lines incl. Alien, Martian, Danish, Halloween & Englund gambits",
     UDim2.fromOffset(13, 8), UDim2.new(1, -26, 1, -16), 11, THEME.muted, Enum.Font.Gotham
 )
-modeInfoText.TextWrapped = true
-modeInfoText.TextYAlignment = Enum.TextYAlignment.Top
+MobileSupport.modeInfoText.TextWrapped = true
+MobileSupport.modeInfoText.TextYAlignment = Enum.TextYAlignment.Top
 
-local footerStatus = createLabel(mainFrame, "FooterStatus", "Ready — join a RoChess game and press Analyze.", UDim2.fromOffset(16, 556), UDim2.new(1, -164, 0, 28), 11, THEME.muted, Enum.Font.Gotham)
-footerStatus.TextWrapped = true
+MobileSupport.footerStatus = createLabel(mainFrame, "FooterStatus", "Ready — join a RoChess game and press Analyze.", UDim2.fromOffset(16, 556), UDim2.new(1, -164, 0, 28), 11, THEME.muted, Enum.Font.Gotham)
+MobileSupport.footerStatus.TextWrapped = true
 
 createButton(mainFrame, "CopyLinkButton", "COPY LINK", UDim2.new(1, -128, 0, 556), UDim2.fromOffset(112, 28), THEME.accent)
 mainFrame.CopyLinkButton.TextSize = 11
 mainFrame.CopyLinkButton.ZIndex = 6
 
-local launcherButton = createButton(screenGui, "Launcher", "♞", UDim2.new(1, -70, 1, -70), UDim2.fromOffset(52, 52), THEME.accent)
-launcherButton.TextSize = 23
-launcherButton.Visible = false
-launcherButton.ZIndex = 50
-addCorner(launcherButton, 17)
+MobileSupport.launcherButton = createButton(screenGui, "Launcher", "♞", UDim2.new(1, -70, 1, -70), UDim2.fromOffset(52, 52), THEME.accent)
+MobileSupport.launcherButton.TextSize = 23
+MobileSupport.launcherButton.Visible = false
+MobileSupport.launcherButton.ZIndex = 50
+addCorner(MobileSupport.launcherButton, 17)
 
 -- ============================================================================
 -- Hub State & Window/Layout Controls
@@ -11040,20 +11040,20 @@ local analyzing = false
 local menuVisible = true
 local collapsed = false
 local activeTab = "Analyze"
-local CONTENT_PAGE_HEIGHTS = { Analyze = 434, Threats = 434, Review = 434, Settings = 718 }
+MobileSupport.CONTENT_PAGE_HEIGHTS = { Analyze = 434, Threats = 434, Review = 434, Settings = 718 }
 
 local function updateContentScrolling(resetPosition)
-    local pageHeight = CONTENT_PAGE_HEIGHTS[activeTab] or 434
-    contentHolder.CanvasSize = UDim2.fromOffset(0, pageHeight)
-    local holderHeight = contentHolder.AbsoluteSize.Y
+    local pageHeight = MobileSupport.CONTENT_PAGE_HEIGHTS[activeTab] or 434
+    MobileSupport.contentHolder.CanvasSize = UDim2.fromOffset(0, pageHeight)
+    local holderHeight = MobileSupport.contentHolder.AbsoluteSize.Y
     if holderHeight <= 1 then
-        holderHeight = contentHolder.Size.Y.Offset
+        holderHeight = MobileSupport.contentHolder.Size.Y.Offset
     end
-    contentHolder.ScrollingEnabled = pageHeight > holderHeight + 1
+    MobileSupport.contentHolder.ScrollingEnabled = pageHeight > holderHeight + 1
     if resetPosition then
-        contentHolder.CanvasPosition = Vector2.zero
-    elseif contentHolder.CanvasPosition.Y > math.max(0, pageHeight - holderHeight) then
-        contentHolder.CanvasPosition = Vector2.new(0, math.max(0, pageHeight - holderHeight))
+        MobileSupport.contentHolder.CanvasPosition = Vector2.zero
+    elseif MobileSupport.contentHolder.CanvasPosition.Y > math.max(0, pageHeight - holderHeight) then
+        MobileSupport.contentHolder.CanvasPosition = Vector2.new(0, math.max(0, pageHeight - holderHeight))
     end
 end
 
@@ -11063,7 +11063,7 @@ local lastCandidates = {}
 local lastSearchInfo = nil
 local lastAnalyzedSignature = nil
 local previewedCandidateIndex = 1
-local visibilityAnimationId = 0
+MobileSupport.visibilityAnimationId = 0
 
 EngineCore.windowFocused = true
 EngineCore.suspend2DArrowsUntil = 0
@@ -11094,8 +11094,8 @@ function EngineCore.abortActiveAnalysis(clearVisuals)
     EngineCore.analysisGeneration += 1
     EngineCore.activeAnalysisPositionKey = nil
     analyzing = false
-    analyzeButton.Active = true
-    analyzeButton.Text = "ANALYZE LIVE BOARD"
+    MobileSupport.analyzeButton.Active = true
+    MobileSupport.analyzeButton.Text = "ANALYZE LIVE BOARD"
     if clearVisuals then
         hideBoardEffects()
     end
@@ -11176,8 +11176,8 @@ MobileSupport.suggestionExpectedHashes = {}
 MobileSupport.staleSuggestionWarningShown = false
 
 local function setStatus(text, color)
-    footerStatus.Text = text
-    footerStatus.TextColor3 = color or THEME.muted
+    MobileSupport.footerStatus.Text = text
+    MobileSupport.footerStatus.TextColor3 = color or THEME.muted
 end
 
 function MobileSupport.clearSuggestionWatch(keepBadge)
@@ -11296,16 +11296,16 @@ end
 local function setEvaluationBar(score)
     local ratio = math.clamp(0.5 + score / 2200, 0.05, 0.95)
     TweenService:Create(
-        whiteEvaluationFill,
+        MobileSupport.whiteEvaluationFill,
         TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
         { Position = UDim2.fromScale(1 - ratio, 0), Size = UDim2.fromScale(ratio, 1) }
     ):Play()
     TweenService:Create(
-        evaluationMarker,
+        MobileSupport.evaluationMarker,
         TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
         { Position = UDim2.fromScale(1 - ratio, 0) }
     ):Play()
-    evaluationText.Text = formatScore(score)
+    MobileSupport.evaluationText.Text = formatScore(score)
     if MobileSupport.winPctLabel and EngineCore.ReviewSystem then
         local wPct = math.floor(EngineCore.ReviewSystem.winPct(score) + 0.5)
         MobileSupport.winPctLabel.Text = string.format("W %d%% | B %d%%", wPct, 100 - wPct)
@@ -11334,24 +11334,24 @@ end
 
 local function updateSideButtons()
     local white = selectedSide == "white"
-    sideButton.Text = white and "SIDE: WHITE" or "SIDE: BLACK"
-    sideButton.BackgroundColor3 = white and Color3.fromRGB(196, 200, 216) or Color3.fromRGB(44, 48, 62)
-    sideButton.TextColor3 = white and Color3.fromRGB(31, 35, 48) or THEME.text
+    MobileSupport.sideButton.Text = white and "SIDE: WHITE" or "SIDE: BLACK"
+    MobileSupport.sideButton.BackgroundColor3 = white and Color3.fromRGB(196, 200, 216) or Color3.fromRGB(44, 48, 62)
+    MobileSupport.sideButton.TextColor3 = white and Color3.fromRGB(31, 35, 48) or THEME.text
 
-    settingsSideButton.Text = white and "PLAYING COLOR: WHITE" or "PLAYING COLOR: BLACK"
-    settingsSideButton.BackgroundColor3 = sideButton.BackgroundColor3
-    settingsSideButton.TextColor3 = sideButton.TextColor3
+    MobileSupport.settingsSideButton.Text = white and "PLAYING COLOR: WHITE" or "PLAYING COLOR: BLACK"
+    MobileSupport.settingsSideButton.BackgroundColor3 = MobileSupport.sideButton.BackgroundColor3
+    MobileSupport.settingsSideButton.TextColor3 = MobileSupport.sideButton.TextColor3
 end
 
 local function updateModeButtons()
-    modeButton.Text = "MODE: " .. string.upper(engineMode)
-    settingsModeButton.Text = "MODE: " .. string.upper(engineMode)
+    MobileSupport.modeButton.Text = "MODE: " .. string.upper(engineMode)
+    MobileSupport.settingsModeButton.Text = "MODE: " .. string.upper(engineMode)
     MobileSupport.updateHeaderPills()
 end
 
 local function updateEnginePreferenceButton()
     local style = EngineCore.enginePreference
-    local button = settingsPanel.EngineSwitch
+    local button = MobileSupport.settingsPanel.EngineSwitch
     button.Text = "STYLE: " .. string.upper(style)
     button.TextScaled = true
     if not button:FindFirstChildOfClass("UITextSizeConstraint") then
@@ -11377,37 +11377,37 @@ end
 
 local function updateEloSkillButton()
     local skill = EngineCore.eloSkill or "Full"
-    settingsPanel.EloSkillSwitch.Text = "ELO SKILL: " .. string.upper(skill)
+    MobileSupport.settingsPanel.EloSkillSwitch.Text = "ELO SKILL: " .. string.upper(skill)
     if skill == "Full" then
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.success
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.success
     elseif skill == "Expert" or skill == "Advanced" then
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent2
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent2
     elseif skill == "Intermediate" then
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.accent
     else
-        settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.warning
+        MobileSupport.settingsPanel.EloSkillSwitch.BackgroundColor3 = THEME.warning
     end
 end
 
 local function updateAutoButtons()
-    autoButton.Text = autoEnabled and "AUTO: ON" or "AUTO: OFF"
-    autoButton.BackgroundColor3 = autoEnabled and THEME.success or THEME.surface2
-    settingsAutoButton.Text = autoEnabled and "AUTO: ON" or "AUTO: OFF"
-    settingsAutoButton.BackgroundColor3 = autoButton.BackgroundColor3
+    MobileSupport.autoButton.Text = autoEnabled and "AUTO: ON" or "AUTO: OFF"
+    MobileSupport.autoButton.BackgroundColor3 = autoEnabled and THEME.success or THEME.surface2
+    MobileSupport.settingsAutoButton.Text = autoEnabled and "AUTO: ON" or "AUTO: OFF"
+    MobileSupport.settingsAutoButton.BackgroundColor3 = MobileSupport.autoButton.BackgroundColor3
 end
 
 local function updateAIButton()
-    aiButton.Text = aiEnabled and "AI: ON" or "AI: OFF"
-    aiButton.BackgroundColor3 = aiEnabled and THEME.success or THEME.danger
+    MobileSupport.aiButton.Text = aiEnabled and "AI: ON" or "AI: OFF"
+    MobileSupport.aiButton.BackgroundColor3 = aiEnabled and THEME.success or THEME.danger
 end
 
 local function updateEffectButtons()
-    highlightButton.Text = highlightsEnabled and "SQUARE HIGHLIGHTS: ON" or "SQUARE HIGHLIGHTS: OFF"
-    highlightButton.BackgroundColor3 = highlightsEnabled and THEME.success or THEME.surface2
-    arrowButton.Text = arrowEnabled and "MOVE ARROW: ON" or "MOVE ARROW: OFF"
-    arrowButton.BackgroundColor3 = arrowEnabled and THEME.success or THEME.surface2
-    settingsPanel.RankedArrowSwitch.Text = EngineCore.multiArrowEnabled and "TOP 3 ARROWS: ON" or "TOP 3 ARROWS: OFF"
-    settingsPanel.RankedArrowSwitch.BackgroundColor3 = EngineCore.multiArrowEnabled and THEME.success or THEME.surface2
+    MobileSupport.highlightButton.Text = highlightsEnabled and "SQUARE HIGHLIGHTS: ON" or "SQUARE HIGHLIGHTS: OFF"
+    MobileSupport.highlightButton.BackgroundColor3 = highlightsEnabled and THEME.success or THEME.surface2
+    MobileSupport.arrowButton.Text = arrowEnabled and "MOVE ARROW: ON" or "MOVE ARROW: OFF"
+    MobileSupport.arrowButton.BackgroundColor3 = arrowEnabled and THEME.success or THEME.surface2
+    MobileSupport.settingsPanel.RankedArrowSwitch.Text = EngineCore.multiArrowEnabled and "TOP 3 ARROWS: ON" or "TOP 3 ARROWS: OFF"
+    MobileSupport.settingsPanel.RankedArrowSwitch.BackgroundColor3 = EngineCore.multiArrowEnabled and THEME.success or THEME.surface2
 end
 
 local function refreshReviewUi()
@@ -11550,15 +11550,15 @@ local function selectTab(tabName)
     local previousTab = activeTab
     activeTab = tabName
     MobileSupport.activeTab = tabName
-    analyzePage.Visible = tabName == "Analyze"
-    threatsPage.Visible = tabName == "Threats"
+    MobileSupport.analyzePage.Visible = tabName == "Analyze"
+    MobileSupport.threatsPage.Visible = tabName == "Threats"
     MobileSupport.reviewPage.Visible = tabName == "Review"
-    settingsPage.Visible = tabName == "Settings"
+    MobileSupport.settingsPage.Visible = tabName == "Settings"
     updateContentScrolling(true)
-    analyzeTab.BackgroundColor3 = tabName == "Analyze" and THEME.accent or THEME.surface2
-    threatsTab.BackgroundColor3 = tabName == "Threats" and THEME.accent or THEME.surface2
+    MobileSupport.analyzeTab.BackgroundColor3 = tabName == "Analyze" and THEME.accent or THEME.surface2
+    MobileSupport.threatsTab.BackgroundColor3 = tabName == "Threats" and THEME.accent or THEME.surface2
     MobileSupport.reviewTab.BackgroundColor3 = tabName == "Review" and THEME.accent or THEME.surface2
-    settingsTab.BackgroundColor3 = tabName == "Settings" and THEME.accent or THEME.surface2
+    MobileSupport.settingsTab.BackgroundColor3 = tabName == "Settings" and THEME.accent or THEME.surface2
 
     if tabName == "Review" then
         EngineCore.ReviewSystem.active = true
@@ -11600,11 +11600,11 @@ local function selectTab(tabName)
 end
 
 local function setMenuVisible(visible)
-    visibilityAnimationId += 1
-    local animationId = visibilityAnimationId
+    MobileSupport.visibilityAnimationId += 1
+    local animationId = MobileSupport.visibilityAnimationId
     menuVisible = visible
     if visible then
-        launcherButton.Visible = false
+        MobileSupport.launcherButton.Visible = false
         mainFrame.Visible = true
         menuScale.Scale = math.max(0.5, MobileSupport.menuTargetScale - 0.08)
         TweenService:Create(
@@ -11619,11 +11619,11 @@ local function setMenuVisible(visible)
             { Scale = math.max(0.5, MobileSupport.menuTargetScale - 0.08) }
         ):Play()
         task.delay(0.14, function()
-            if not alive() or animationId ~= visibilityAnimationId then
+            if not alive() or animationId ~= MobileSupport.visibilityAnimationId then
                 return
             end
             mainFrame.Visible = false
-            launcherButton.Visible = true
+            MobileSupport.launcherButton.Visible = true
         end)
     end
 end
@@ -11638,22 +11638,22 @@ end)
 local function setCollapsed(value)
     collapsed = value
     if value then
-        tabBar.Visible = false
-        contentHolder.Visible = false
-        footerStatus.Visible = false
+        MobileSupport.tabBar.Visible = false
+        MobileSupport.contentHolder.Visible = false
+        MobileSupport.footerStatus.Visible = false
         mainFrame.CopyLinkButton.Visible = false
         local copyBox = mainFrame:FindFirstChild("CopyLinkBox")
         if copyBox then
             copyBox.Visible = false
         end
-        minimizeButton.Text = "+"
+        MobileSupport.minimizeButton.Text = "+"
         TweenService:Create(
             mainFrame,
             TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
             { Size = UDim2.fromOffset(MobileSupport.BASE_MENU_WIDTH, MobileSupport.COLLAPSED_MENU_HEIGHT) }
         ):Play()
     else
-        minimizeButton.Text = "—"
+        MobileSupport.minimizeButton.Text = "—"
         TweenService:Create(
             mainFrame,
             TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -11661,21 +11661,21 @@ local function setCollapsed(value)
         ):Play()
         task.delay(0.12, function()
             if alive() and not collapsed then
-                tabBar.Visible = true
-                contentHolder.Visible = true
-                footerStatus.Visible = true
+                MobileSupport.tabBar.Visible = true
+                MobileSupport.contentHolder.Visible = true
+                MobileSupport.footerStatus.Visible = true
                 mainFrame.CopyLinkButton.Visible = true
             end
         end)
     end
 end
 
-local desiredMenuPosition = Vector2.new(35, 75)
-local currentMenuPosition = desiredMenuPosition
-local dragging = false
-local dragInput = nil
-local dragStartPosition = nil
-local menuStartPosition = nil
+MobileSupport.desiredMenuPosition = Vector2.new(35, 75)
+MobileSupport.currentMenuPosition = MobileSupport.desiredMenuPosition
+MobileSupport.dragging = false
+MobileSupport.dragInput = nil
+MobileSupport.dragStartPosition = nil
+MobileSupport.menuStartPosition = nil
 
 local function getViewportSize()
     local camera = Workspace.CurrentCamera
@@ -11701,15 +11701,15 @@ local function resetWindowPosition()
     local visibleWidth = MobileSupport.BASE_MENU_WIDTH * MobileSupport.menuTargetScale
     local visibleHeight = MobileSupport.displayedMenuHeight() * MobileSupport.menuTargetScale
     if UserInputService.TouchEnabled then
-        desiredMenuPosition = clampMenuPosition(Vector2.new(
+        MobileSupport.desiredMenuPosition = clampMenuPosition(Vector2.new(
             (viewport.X - visibleWidth) * 0.5,
             math.max(8, (viewport.Y - visibleHeight) * 0.5)
         ))
     else
-        desiredMenuPosition = clampMenuPosition(Vector2.new(viewport.X - visibleWidth - 20, 70))
+        MobileSupport.desiredMenuPosition = clampMenuPosition(Vector2.new(viewport.X - visibleWidth - 20, 70))
     end
-    currentMenuPosition = desiredMenuPosition
-    mainFrame.Position = UDim2.fromOffset(math.floor(currentMenuPosition.X + 0.5), math.floor(currentMenuPosition.Y + 0.5))
+    MobileSupport.currentMenuPosition = MobileSupport.desiredMenuPosition
+    mainFrame.Position = UDim2.fromOffset(math.floor(MobileSupport.currentMenuPosition.X + 0.5), math.floor(MobileSupport.currentMenuPosition.Y + 0.5))
 end
 
 function MobileSupport.updateResponsiveLayout(recenter)
@@ -11727,9 +11727,9 @@ function MobileSupport.updateResponsiveLayout(recenter)
     mainFrame.Size = UDim2.fromOffset(MobileSupport.BASE_MENU_WIDTH, targetHeight)
 
     local contentHeight = math.max(174, MobileSupport.expandedFrameHeight - 166)
-    contentHolder.Size = UDim2.new(1, -28, 0, contentHeight)
+    MobileSupport.contentHolder.Size = UDim2.new(1, -28, 0, contentHeight)
     updateContentScrolling(false)
-    footerStatus.Position = UDim2.fromOffset(16, MobileSupport.expandedFrameHeight - 44)
+    MobileSupport.footerStatus.Position = UDim2.fromOffset(16, MobileSupport.expandedFrameHeight - 44)
     mainFrame.CopyLinkButton.Position = UDim2.new(1, -128, 0, MobileSupport.expandedFrameHeight - 44)
 
     local copyBox = mainFrame:FindFirstChild("CopyLinkBox")
@@ -11738,11 +11738,11 @@ function MobileSupport.updateResponsiveLayout(recenter)
     end
 
     if UserInputService.TouchEnabled then
-        launcherButton.Size = UDim2.fromOffset(58, 58)
-        launcherButton.Position = UDim2.new(1, -74, 1, -74)
+        MobileSupport.launcherButton.Size = UDim2.fromOffset(58, 58)
+        MobileSupport.launcherButton.Position = UDim2.new(1, -74, 1, -74)
     else
-        launcherButton.Size = UDim2.fromOffset(52, 52)
-        launcherButton.Position = UDim2.new(1, -70, 1, -70)
+        MobileSupport.launcherButton.Size = UDim2.fromOffset(52, 52)
+        MobileSupport.launcherButton.Position = UDim2.new(1, -70, 1, -70)
     end
 
     if mainFrame.Visible then
@@ -11752,9 +11752,9 @@ function MobileSupport.updateResponsiveLayout(recenter)
     if recenter then
         resetWindowPosition()
     else
-        desiredMenuPosition = clampMenuPosition(desiredMenuPosition)
-        currentMenuPosition = clampMenuPosition(currentMenuPosition)
-        mainFrame.Position = UDim2.fromOffset(math.floor(currentMenuPosition.X + 0.5), math.floor(currentMenuPosition.Y + 0.5))
+        MobileSupport.desiredMenuPosition = clampMenuPosition(MobileSupport.desiredMenuPosition)
+        MobileSupport.currentMenuPosition = clampMenuPosition(MobileSupport.currentMenuPosition)
+        mainFrame.Position = UDim2.fromOffset(math.floor(MobileSupport.currentMenuPosition.X + 0.5), math.floor(MobileSupport.currentMenuPosition.Y + 0.5))
     end
 end
 
@@ -11783,47 +11783,47 @@ end)
 
 header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragInput = input
-        dragStartPosition = input.Position
-        menuStartPosition = desiredMenuPosition
+        MobileSupport.dragging = true
+        MobileSupport.dragInput = input
+        MobileSupport.dragStartPosition = input.Position
+        MobileSupport.menuStartPosition = MobileSupport.desiredMenuPosition
     end
 end)
 
 header.InputChanged:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
+        MobileSupport.dragInput = input
     end
 end)
 
 trackConnection(UserInputService.InputChanged:Connect(function(input)
-    if dragging and input == dragInput then
-        local delta = input.Position - dragStartPosition
-        desiredMenuPosition = clampMenuPosition(menuStartPosition + Vector2.new(delta.X, delta.Y))
+    if MobileSupport.dragging and input == MobileSupport.dragInput then
+        local delta = input.Position - MobileSupport.dragStartPosition
+        MobileSupport.desiredMenuPosition = clampMenuPosition(MobileSupport.menuStartPosition + Vector2.new(delta.X, delta.Y))
     end
 end))
 
 trackConnection(UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
-        dragInput = nil
+        MobileSupport.dragging = false
+        MobileSupport.dragInput = nil
     end
 end))
 
 trackConnection(RunService.RenderStepped:Connect(function(deltaTime)
-    if not dragging and (desiredMenuPosition - currentMenuPosition).Magnitude < 0.25 then
+    if not MobileSupport.dragging and (MobileSupport.desiredMenuPosition - MobileSupport.currentMenuPosition).Magnitude < 0.25 then
         return
     end
     local interpolation = math.clamp(deltaTime * 24, 0, 1)
-    currentMenuPosition = currentMenuPosition:Lerp(desiredMenuPosition, interpolation)
+    MobileSupport.currentMenuPosition = MobileSupport.currentMenuPosition:Lerp(MobileSupport.desiredMenuPosition, interpolation)
     mainFrame.Position = UDim2.fromOffset(
-        math.floor(currentMenuPosition.X + 0.5),
-        math.floor(currentMenuPosition.Y + 0.5)
+        math.floor(MobileSupport.currentMenuPosition.X + 0.5),
+        math.floor(MobileSupport.currentMenuPosition.Y + 0.5)
     )
 end))
 
 clearMoveRows = function()
-    for index, row in ipairs(moveRows) do
+    for index, row in ipairs(MobileSupport.moveRows) do
         row.Text = " " .. tostring(index) .. ". No move available"
         row.BackgroundColor3 = index == 1 and THEME.surface3 or THEME.surface2
     end
@@ -11831,20 +11831,20 @@ end
 
 local function updateThreatPage(board)
     local report = scanThreats(board, selectedSide)
-    checkStatusLabel.Text = report.inCheck
+    MobileSupport.checkStatusLabel.Text = report.inCheck
         and string.upper(selectedSide) .. " KING IS IN CHECK"
         or string.upper(selectedSide) .. " king is currently safe"
-    checkStatusLabel.TextColor3 = report.inCheck and THEME.danger or THEME.success
+    MobileSupport.checkStatusLabel.TextColor3 = report.inCheck and THEME.danger or THEME.success
 
-    hangingText.Text = summarizeThreatList(report.hanging, "No hanging pieces detected.")
-    attackedText.Text = summarizeThreatList(report.attacked, "No pieces are currently attacked.")
-    targetText.Text = summarizeThreatList(report.targets, "No valuable target is directly attacked.")
+    MobileSupport.hangingText.Text = summarizeThreatList(report.hanging, "No hanging pieces detected.")
+    MobileSupport.attackedText.Text = summarizeThreatList(report.attacked, "No pieces are currently attacked.")
+    MobileSupport.targetText.Text = summarizeThreatList(report.targets, "No valuable target is directly attacked.")
 
     if report.bestCapture then
-        bestCaptureText.Text = moveToDisplay(report.bestCapture)
+        MobileSupport.bestCaptureText.Text = moveToDisplay(report.bestCapture)
             .. "   (" .. moveToNotation(board, report.bestCapture) .. ")"
     else
-        bestCaptureText.Text = "No legal capture is available."
+        MobileSupport.bestCaptureText.Text = "No legal capture is available."
     end
 end
 
@@ -11854,19 +11854,19 @@ local function previewCandidate(index)
         return
     end
     previewedCandidateIndex = index
-    for rowIndex, row in ipairs(moveRows) do
+    for rowIndex, row in ipairs(MobileSupport.moveRows) do
         row.BackgroundColor3 = rowIndex == index and THEME.accent or THEME.surface2
     end
 
-    bestMoveText.Text = moveToDisplay(candidate.move)
-    bestNotationText.Text = moveToNotation(lastBoard, candidate.move)
+    MobileSupport.bestMoveText.Text = moveToDisplay(candidate.move)
+    MobileSupport.bestNotationText.Text = moveToNotation(lastBoard, candidate.move)
     if candidate.reply then
         local nextBoard = candidate.move._nextBoard or applyMove(lastBoard, candidate.move)
-        expectedReplyText.Text = "Expected reply: "
+        MobileSupport.expectedReplyText.Text = "Expected reply: "
             .. moveToDisplay(candidate.reply)
             .. "  (" .. moveToNotation(nextBoard, candidate.reply) .. ")"
     else
-        expectedReplyText.Text = "Expected reply: not reached at this depth"
+        MobileSupport.expectedReplyText.Text = "Expected reply: not reached at this depth"
     end
 
     setEvaluationBar(candidate.score)
@@ -11916,9 +11916,9 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
     clearMoveRows()
     if #candidates == 0 then
         MobileSupport.clearSuggestionWatch()
-        bestMoveText.Text = "-- → --"
-        bestNotationText.Text = "--"
-        expectedReplyText.Text = "Expected reply: --"
+        MobileSupport.bestMoveText.Text = "-- → --"
+        MobileSupport.bestNotationText.Text = "--"
+        MobileSupport.expectedReplyText.Text = "Expected reply: --"
         setEvaluationBar(0)
         hideBoardEffects()
         return
@@ -11933,7 +11933,7 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
             or candidateTag(candidate, bestCandidate)
         local selectedEvaluation = scoreForSelectedSide(candidate.score) / 100
         local evaluationPrefix = selectedEvaluation > 0 and "+" or ""
-        moveRows[index].Text = string.format(
+        MobileSupport.moveRows[index].Text = string.format(
             "  %d.  %s   %-7s   %-8s   %s%.2f",
             index,
             moveToDisplay(candidate.move),
@@ -11946,18 +11946,18 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
 
     if thinking then
         previewedCandidateIndex = 1
-        for rowIndex, row in ipairs(moveRows) do
+        for rowIndex, row in ipairs(MobileSupport.moveRows) do
             row.BackgroundColor3 = rowIndex == 1 and THEME.accent or THEME.surface2
         end
-        bestMoveText.Text = moveToDisplay(bestCandidate.move)
-        bestNotationText.Text = moveToNotation(board, bestCandidate.move)
+        MobileSupport.bestMoveText.Text = moveToDisplay(bestCandidate.move)
+        MobileSupport.bestNotationText.Text = moveToNotation(board, bestCandidate.move)
         if bestCandidate.reply then
             local nextBoard = bestCandidate.move._nextBoard or applyMove(board, bestCandidate.move)
-            expectedReplyText.Text = "Expected reply: "
+            MobileSupport.expectedReplyText.Text = "Expected reply: "
                 .. moveToDisplay(bestCandidate.reply)
                 .. "  (" .. moveToNotation(nextBoard, bestCandidate.reply) .. ")"
         else
-            expectedReplyText.Text = "Expected reply: still calculating"
+            MobileSupport.expectedReplyText.Text = "Expected reply: still calculating"
         end
         setEvaluationBar(bestCandidate.score)
         MobileSupport.clearSuggestionWatch()
@@ -11992,8 +11992,8 @@ local function finishAnalysisButton(generation)
     if generation and generation ~= EngineCore.analysisGeneration then
         return
     end
-    analyzeButton.Text = "ANALYZE LIVE BOARD"
-    analyzeButton.Active = true
+    MobileSupport.analyzeButton.Text = "ANALYZE LIVE BOARD"
+    MobileSupport.analyzeButton.Active = true
     analyzing = false
 end
 
@@ -12019,8 +12019,8 @@ local function runAnalysis(generation)
         return
     end
 
-    analyzeButton.Active = false
-    analyzeButton.Text = "READING BOARD..."
+    MobileSupport.analyzeButton.Active = false
+    MobileSupport.analyzeButton.Text = "READING BOARD..."
     setStatus("Reading live RoChess board state...", THEME.accent2)
 
     local snapshot, snapErr = RoChessAdapter.getSnapshot(session)
@@ -12088,7 +12088,7 @@ local function runAnalysis(generation)
         return
     end
 
-    openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
+    MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
     updateThreatPage(board)
 
     local positionChanged = not lastBoard or boardHash(lastBoard, analysisSide) ~= boardHash(board, analysisSide)
@@ -12098,7 +12098,7 @@ local function runAnalysis(generation)
         EngineCore.committedVisualMoveKey = nil
     end
 
-    analyzeButton.Text = string.upper(analysisMode) .. " SEARCHING..."
+    MobileSupport.analyzeButton.Text = string.upper(analysisMode) .. " SEARCHING..."
     setStatus(
         "Calculating best " .. string.upper(analysisSide)
             .. " moves (" .. analysisMode
@@ -12128,7 +12128,7 @@ local function runAnalysis(generation)
         progressInfo = progressInfo or {}
         local depthText = (progressInfo.depth or 0) > 0 and (" • depth " .. tostring(progressInfo.depth)) or ""
         local nodeText = (progressInfo.nodes or 0) > 0 and (" • " .. tostring(progressInfo.nodes) .. " nodes") or ""
-        analyzeButton.Text = (progressInfo.provider or "CLAUDE 6.0") .. " THINKING..."
+        MobileSupport.analyzeButton.Text = (progressInfo.provider or "CLAUDE 6.0") .. " THINKING..."
         setStatus((progressInfo.phase or "Searching") .. depthText .. nodeText, THEME.accent2)
     end
 
@@ -12177,7 +12177,7 @@ local function runAnalysis(generation)
                 moveCount = #bookSafeCandidates,
             }) or 0
             if fpBookDelay > 0.02 then
-                analyzeButton.Text = "FAIR PLAY PACING..."
+                MobileSupport.analyzeButton.Text = "FAIR PLAY PACING..."
                 setStatus("Fair Play (" .. tostring(EngineCore.FairPlay.mode) .. ") pacing book move...", THEME.accent2)
                 if not EngineCore.FairPlay.waitForPacing(fpBookDelay, analysisCancelled) or analysisCancelled() then
                     return
@@ -12229,7 +12229,7 @@ local function runAnalysis(generation)
     end
 
     if #safeCandidates == 0 then
-        analyzeButton.Text = "RECOVERING SAFE MOVE..."
+        MobileSupport.analyzeButton.Text = "RECOVERING SAFE MOVE..."
         setStatus("Top lines failed tactical verification — checking remaining legal moves.", THEME.warning)
         local recoveryCandidates = EngineCore.fallbackRootCandidates(board, analysisSide, {
             deadline = os.clock() + math.min(1.10, math.max(0.45, ENGINE_MODES[analysisMode].timeLimit * 0.14)),
@@ -12254,9 +12254,9 @@ local function runAnalysis(generation)
         hideBoardEffects()
         clearMoveRows()
         lastCandidates = {}
-        bestMoveText.Text = "-- → --"
-        bestNotationText.Text = "--"
-        expectedReplyText.Text = "Expected reply: --"
+        MobileSupport.bestMoveText.Text = "-- → --"
+        MobileSupport.bestNotationText.Text = "--"
+        MobileSupport.expectedReplyText.Text = "Expected reply: --"
         setEvaluationBar(0)
         MobileSupport.bestBadge.Text = "NO VERIFIED MOVE"
         MobileSupport.bestBadge.TextColor3 = THEME.danger
@@ -12277,7 +12277,7 @@ local function runAnalysis(generation)
             moveCount = #safeCandidates,
         })
         if fpDelay > 0.02 then
-            analyzeButton.Text = "FAIR PLAY PACING..."
+            MobileSupport.analyzeButton.Text = "FAIR PLAY PACING..."
             setStatus("Fair Play (" .. tostring(EngineCore.FairPlay.mode) .. ") natural think pacing...", THEME.accent2)
             if not EngineCore.FairPlay.waitForPacing(fpDelay, analysisCancelled) or analysisCancelled() then
                 return
@@ -12349,8 +12349,8 @@ local function startAnalysis()
         local success, errorMessage = pcall(runAnalysis, generation)
         if not success and alive() and generation == EngineCore.analysisGeneration then
             analyzing = false
-            analyzeButton.Active = true
-            analyzeButton.Text = "ANALYZE LIVE BOARD"
+            MobileSupport.analyzeButton.Active = true
+            MobileSupport.analyzeButton.Text = "ANALYZE LIVE BOARD"
             setStatus("Analysis error: " .. tostring(errorMessage), THEME.danger)
             warn("[Claude 6 Gemini]", errorMessage)
         end
@@ -12366,9 +12366,9 @@ local function toggleSelectedSide()
     MobileSupport.clearSuggestionWatch()
     clearMoveRows()
     hideBoardEffects()
-    bestMoveText.Text = "-- → --"
-    bestNotationText.Text = "--"
-    expectedReplyText.Text = "Expected reply: --"
+    MobileSupport.bestMoveText.Text = "-- → --"
+    MobileSupport.bestNotationText.Text = "--"
+    MobileSupport.expectedReplyText.Text = "Expected reply: --"
     setStatus("AI locked to " .. string.upper(selectedSide) .. " moves.", THEME.success)
     if autoEnabled then
         startAnalysis()
@@ -12460,24 +12460,24 @@ end
 -- ============================================================================
 -- Button & Hotkey Bindings
 -- ============================================================================
-analyzeTab.Activated:Connect(function() selectTab("Analyze") end)
-threatsTab.Activated:Connect(function() selectTab("Threats") end)
+MobileSupport.analyzeTab.Activated:Connect(function() selectTab("Analyze") end)
+MobileSupport.threatsTab.Activated:Connect(function() selectTab("Threats") end)
 MobileSupport.reviewTab.Activated:Connect(function() selectTab("Review") end)
-settingsTab.Activated:Connect(function() selectTab("Settings") end)
+MobileSupport.settingsTab.Activated:Connect(function() selectTab("Settings") end)
 
-analyzeButton.Activated:Connect(startAnalysis)
-aiButton.Activated:Connect(toggleAI)
-sideButton.Activated:Connect(toggleSelectedSide)
-settingsSideButton.Activated:Connect(toggleSelectedSide)
-modeButton.Activated:Connect(cycleEngineMode)
-settingsModeButton.Activated:Connect(cycleEngineMode)
-settingsPanel.EngineSwitch.Activated:Connect(cycleEnginePreference)
-settingsPanel.EloSkillSwitch.Activated:Connect(cycleEloSkill)
-autoButton.Activated:Connect(toggleAuto)
-settingsAutoButton.Activated:Connect(toggleAuto)
+MobileSupport.analyzeButton.Activated:Connect(startAnalysis)
+MobileSupport.aiButton.Activated:Connect(toggleAI)
+MobileSupport.sideButton.Activated:Connect(toggleSelectedSide)
+MobileSupport.settingsSideButton.Activated:Connect(toggleSelectedSide)
+MobileSupport.modeButton.Activated:Connect(cycleEngineMode)
+MobileSupport.settingsModeButton.Activated:Connect(cycleEngineMode)
+MobileSupport.settingsPanel.EngineSwitch.Activated:Connect(cycleEnginePreference)
+MobileSupport.settingsPanel.EloSkillSwitch.Activated:Connect(cycleEloSkill)
+MobileSupport.autoButton.Activated:Connect(toggleAuto)
+MobileSupport.settingsAutoButton.Activated:Connect(toggleAuto)
 
 local function updateClaudeButtons()
-    local panel = settingsPanel
+    local panel = MobileSupport.settingsPanel
     panel.BestOnlySwitch.Text = EngineCore.bestMoveOnly and "BEST MOVE ONLY: ON" or "BEST MOVE ONLY: OFF"
     panel.BestOnlySwitch.BackgroundColor3 = EngineCore.bestMoveOnly and THEME.success or THEME.surface2
     panel.PonderSwitch.Text = EngineCore.ponderEnabled and "PONDER: ON" or "PONDER: OFF"
@@ -12566,7 +12566,7 @@ do
     end
 end
 
-settingsPanel.FairPlaySwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.FairPlaySwitch.Activated:Connect(function()
     local order = EngineCore.FairPlay.modeOrder
     local idx = table.find(order, EngineCore.FairPlay.mode) or 1
     idx = (idx % #order) + 1
@@ -12580,7 +12580,7 @@ settingsPanel.FairPlaySwitch.Activated:Connect(function()
     )
 end)
 
-settingsPanel.GambitAnyStyleSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.GambitAnyStyleSwitch.Activated:Connect(function()
     EngineCore.allowGambitsAnyStyle = not (EngineCore.allowGambitsAnyStyle ~= false)
     lastAnalyzedSignature = nil
     updateClaudeButtons()
@@ -12592,10 +12592,10 @@ settingsPanel.GambitAnyStyleSwitch.Activated:Connect(function()
     )
 end)
 
-settingsPanel.ReviewSourceSwitch.Activated:Connect(cycleReviewSource)
-settingsPanel.LiveReviewSwitch.Activated:Connect(toggleLiveReview)
+MobileSupport.settingsPanel.ReviewSourceSwitch.Activated:Connect(cycleReviewSource)
+MobileSupport.settingsPanel.LiveReviewSwitch.Activated:Connect(toggleLiveReview)
 
-settingsPanel.FairPlayTestSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.FairPlayTestSwitch.Activated:Connect(function()
     local res = EngineCore.FairPlay.runSelfTest()
     setStatus(res.summary, res.passed and THEME.success or THEME.danger)
     print("[Claude 6 FairPlay Test]", res.summary)
@@ -12610,7 +12610,7 @@ local function redisplayCandidates()
     end
 end
 
-settingsPanel.BestOnlySwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.BestOnlySwitch.Activated:Connect(function()
     EngineCore.bestMoveOnly = not EngineCore.bestMoveOnly
     updateClaudeButtons()
     updateEffectButtons()
@@ -12618,7 +12618,7 @@ settingsPanel.BestOnlySwitch.Activated:Connect(function()
     setStatus(EngineCore.bestMoveOnly and "Showing only the best move." or "Showing the top 3 moves.", THEME.accent2)
 end)
 
-settingsPanel.PonderSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.PonderSwitch.Activated:Connect(function()
     EngineCore.ponderEnabled = not EngineCore.ponderEnabled
     if not EngineCore.ponderEnabled then
         EngineCore.premoveEnabled = false
@@ -12633,7 +12633,7 @@ settingsPanel.PonderSwitch.Activated:Connect(function()
     )
 end)
 
-settingsPanel.PremoveSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.PremoveSwitch.Activated:Connect(function()
     if not EngineCore.ponderEnabled then
         setStatus("Turn Ponder on first — premove needs it.", THEME.warning)
         return
@@ -12651,7 +12651,7 @@ settingsPanel.PremoveSwitch.Activated:Connect(function()
     )
 end)
 
-settingsPanel.NewGameSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.NewGameSwitch.Activated:Connect(function()
     EngineCore.abortActiveAnalysis(true)
     EngineCore.cancelPonder(true)
     EngineCore.ponderPlans, EngineCore.ponderPlanOrder = {}, {}
@@ -12667,7 +12667,7 @@ settingsPanel.NewGameSwitch.Activated:Connect(function()
     setStatus("Claude 6 Gemini Edition memory cleared for a new game.", THEME.accent2)
 end)
 
-settingsPanel.CopyLogSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.CopyLogSwitch.Activated:Connect(function()
     local copied, lines = EngineCore.copyGameLog()
     if lines == 0 then
         setStatus("Game log is empty — analyze a position first.", THEME.warning)
@@ -12678,12 +12678,12 @@ settingsPanel.CopyLogSwitch.Activated:Connect(function()
     end
 end)
 
-settingsPanel.ClearLogSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.ClearLogSwitch.Activated:Connect(function()
     EngineCore.gameLog, EngineCore.gameLogCount = {}, 0
     setStatus("Game log cleared.", THEME.accent2)
 end)
 
-settingsPanel.RankedArrowSwitch.Activated:Connect(function()
+MobileSupport.settingsPanel.RankedArrowSwitch.Activated:Connect(function()
     EngineCore.multiArrowEnabled = not EngineCore.multiArrowEnabled
     updateEffectButtons()
     if lastCandidates[previewedCandidateIndex] and lastSessionCtx then
@@ -12697,11 +12697,11 @@ settingsPanel.RankedArrowSwitch.Activated:Connect(function()
     )
 end)
 
-moveRows[1].Activated:Connect(function() previewCandidate(1) end)
-moveRows[2].Activated:Connect(function() previewCandidate(2) end)
-moveRows[3].Activated:Connect(function() previewCandidate(3) end)
+MobileSupport.moveRows[1].Activated:Connect(function() previewCandidate(1) end)
+MobileSupport.moveRows[2].Activated:Connect(function() previewCandidate(2) end)
+MobileSupport.moveRows[3].Activated:Connect(function() previewCandidate(3) end)
 
-highlightButton.Activated:Connect(function()
+MobileSupport.highlightButton.Activated:Connect(function()
     highlightsEnabled = not highlightsEnabled
     updateEffectButtons()
     if lastCandidates[previewedCandidateIndex] and lastSessionCtx then
@@ -12711,7 +12711,7 @@ highlightButton.Activated:Connect(function()
     end
 end)
 
-arrowButton.Activated:Connect(function()
+MobileSupport.arrowButton.Activated:Connect(function()
     arrowEnabled = not arrowEnabled
     updateEffectButtons()
     if lastCandidates[previewedCandidateIndex] and lastSessionCtx then
@@ -12721,7 +12721,7 @@ arrowButton.Activated:Connect(function()
     end
 end)
 
-resetPositionButton.Activated:Connect(function()
+MobileSupport.resetPositionButton.Activated:Connect(function()
     resetWindowPosition()
     setStatus("Window position reset.", THEME.success)
 end)
@@ -12787,9 +12787,9 @@ mainFrame.CopyLinkButton.Activated:Connect(function()
     end)
 end)
 
-minimizeButton.Activated:Connect(function() setCollapsed(not collapsed) end)
-closeButton.Activated:Connect(function() setMenuVisible(false) end)
-launcherButton.Activated:Connect(function() setMenuVisible(true) end)
+MobileSupport.minimizeButton.Activated:Connect(function() setCollapsed(not collapsed) end)
+MobileSupport.closeButton.Activated:Connect(function() setMenuVisible(false) end)
+MobileSupport.launcherButton.Activated:Connect(function() setMenuVisible(true) end)
 
 trackConnection(UserInputService.InputBegan:Connect(function(input, processed)
     if processed or UserInputService:GetFocusedTextBox() then
@@ -12849,14 +12849,14 @@ end))
 -- ============================================================================
 -- Low-Overhead RoChess Session Synchronization Loop
 -- ============================================================================
-local trackedSessionId = nil
-local trackedPly = -1
-local trackedViewPly = nil
-local trackedMyColor = nil
-local trackedActive = false
-local cachedSnapshot = nil
+MobileSupport.trackedSessionId = nil
+MobileSupport.trackedPly = -1
+MobileSupport.trackedViewPly = nil
+MobileSupport.trackedMyColor = nil
+MobileSupport.trackedActive = false
+MobileSupport.cachedSnapshot = nil
 
-local function resetUiForEndedSession(reason)
+function MobileSupport.resetUiForEndedSession(reason)
     EngineCore.abortActiveAnalysis(true)
     EngineCore.cancelPonder(true)
     MobileSupport.clearSuggestionWatch()
@@ -12868,10 +12868,10 @@ local function resetUiForEndedSession(reason)
     RoChessAdapter.lastPushedEval = nil
     RoChessAdapter.lastBoardGeomKey = nil
     clearMoveRows()
-    bestMoveText.Text = "-- → --"
-    bestNotationText.Text = "--"
-    expectedReplyText.Text = "Expected reply: --"
-    openingLabel.Text = "Opening: waiting for RoChess session"
+    MobileSupport.bestMoveText.Text = "-- → --"
+    MobileSupport.bestNotationText.Text = "--"
+    MobileSupport.expectedReplyText.Text = "Expected reply: --"
+    MobileSupport.openingLabel.Text = "Opening: waiting for RoChess session"
     setEvaluationBar(0)
     setStatus(reason, THEME.muted)
 end
@@ -12892,21 +12892,21 @@ task.spawn(function()
 
         -- 1) Handle transition out of an active match (session ended or returned to idle)
         if not isActive then
-            if trackedActive then
-                trackedActive = false
-                trackedPly = -1
-                trackedViewPly = nil
-                cachedSnapshot = nil
+            if MobileSupport.trackedActive then
+                MobileSupport.trackedActive = false
+                MobileSupport.trackedPly = -1
+                MobileSupport.trackedViewPly = nil
+                MobileSupport.cachedSnapshot = nil
                 if session and session.over then
-                    resetUiForEndedSession("RoChess match ended — open REVIEW tab to analyze this game.")
+                    MobileSupport.resetUiForEndedSession("RoChess match ended — open REVIEW tab to analyze this game.")
                 else
-                    resetUiForEndedSession("No active RoChess match — open REVIEW tab or start a game.")
+                    MobileSupport.resetUiForEndedSession("No active RoChess match — open REVIEW tab or start a game.")
                 end
-            elseif sid ~= trackedSessionId then
-                trackedSessionId = sid
-                trackedPly = -1
-                trackedViewPly = nil
-                cachedSnapshot = nil
+            elseif sid ~= MobileSupport.trackedSessionId then
+                MobileSupport.trackedSessionId = sid
+                MobileSupport.trackedPly = -1
+                MobileSupport.trackedViewPly = nil
+                MobileSupport.cachedSnapshot = nil
                 if not (EngineCore.ReviewSystem and EngineCore.ReviewSystem.active) then
                     hideBoardEffects()
                     if EngineCore.ReviewSystem then
@@ -12935,14 +12935,14 @@ task.spawn(function()
         end
 
         -- 2) Handle new match detection & recovery
-        local sessionChanged = (sid ~= trackedSessionId) or (not trackedActive)
+        local sessionChanged = (sid ~= MobileSupport.trackedSessionId) or (not MobileSupport.trackedActive)
         if sessionChanged then
-            trackedActive = true
-            trackedSessionId = sid
-            trackedPly = -1
-            trackedViewPly = viewPly
-            trackedMyColor = myColor
-            cachedSnapshot = nil
+            MobileSupport.trackedActive = true
+            MobileSupport.trackedSessionId = sid
+            MobileSupport.trackedPly = -1
+            MobileSupport.trackedViewPly = viewPly
+            MobileSupport.trackedMyColor = myColor
+            MobileSupport.cachedSnapshot = nil
 
             EngineCore.abortActiveAnalysis(true)
             EngineCore.cancelPonder(true)
@@ -12965,15 +12965,15 @@ task.spawn(function()
                 selectedSide = myColor
                 updateSideButtons()
                 clearMoveRows()
-                bestMoveText.Text = "-- → --"
-                bestNotationText.Text = "--"
-                expectedReplyText.Text = "Expected reply: --"
+                MobileSupport.bestMoveText.Text = "-- → --"
+                MobileSupport.bestNotationText.Text = "--"
+                MobileSupport.expectedReplyText.Text = "Expected reply: --"
                 setStatus("New RoChess match detected — playing as " .. string.upper(selectedSide) .. ".", THEME.success)
             else
                 setStatus("RoChess match active (" .. string.upper(selectedSide) .. ").", THEME.success)
             end
-        elseif myColor and myColor ~= trackedMyColor then
-            trackedMyColor = myColor
+        elseif myColor and myColor ~= MobileSupport.trackedMyColor then
+            MobileSupport.trackedMyColor = myColor
             if myColor ~= selectedSide then
                 EngineCore.abortActiveAnalysis(true)
                 selectedSide = myColor
@@ -12987,10 +12987,10 @@ task.spawn(function()
         end
 
         -- 3) Handle ply change (move played or takeback): only parse FEN when ply changes!
-        if ply ~= trackedPly then
-            local previousPly = trackedPly
-            trackedPly = ply
-            trackedViewPly = viewPly
+        if ply ~= MobileSupport.trackedPly then
+            local previousPly = MobileSupport.trackedPly
+            MobileSupport.trackedPly = ply
+            MobileSupport.trackedViewPly = viewPly
 
             if previousPly ~= -1 then
                 EngineCore.abortActiveAnalysis(true)
@@ -13002,7 +13002,7 @@ task.spawn(function()
 
             local snapshot, snapErr = RoChessAdapter.getSnapshot(session)
             if snapshot and snapshot.board and hasBothKings(snapshot.board) then
-                cachedSnapshot = snapshot
+                MobileSupport.cachedSnapshot = snapshot
                 RoChessAdapter.syncBoardTracker(snapshot)
                 local sessionCtx = { sessionId = sid, identity = snapshot.identity, ply = ply }
                 local positionKey = EngineCore.positionKey(sessionCtx, snapshot.board, snapshot.turn)
@@ -13030,7 +13030,7 @@ task.spawn(function()
                 MobileSupport.clearSuggestionWatch(staleTriggered)
 
                 if previousPly ~= -1 then
-                    openingLabel.Text = "Opening: " .. detectOpening(snapshot.board, snapshot.turn)
+                    MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(snapshot.board, snapshot.turn)
                     updateThreatPage(snapshot.board)
                 end
 
@@ -13039,14 +13039,14 @@ task.spawn(function()
                     EngineCore.onOpponentTurn(sessionCtx, snapshot.board, positionKey, selectedSide, engineMode)
                 end
             else
-                cachedSnapshot = nil
+                MobileSupport.cachedSnapshot = nil
                 if snapErr then
                     setStatus("Sync warning: " .. tostring(snapErr), THEME.warning)
                 end
             end
-        elseif viewPly ~= trackedViewPly then
+        elseif viewPly ~= MobileSupport.trackedViewPly then
             -- 4) User scrolled move history vs returned to live board: toggle live visuals cleanly
-            trackedViewPly = viewPly
+            MobileSupport.trackedViewPly = viewPly
             if viewPly ~= nil and viewPly ~= ply then
                 hideBoardEffects()
                 if EngineCore.ReviewAnimator then
@@ -13097,21 +13097,21 @@ task.spawn(function()
         end
 
         -- 5) Auto-analyze or ponder when enabled on the cached snapshot (no redundant FEN parsing)
-        if cachedSnapshot and aiEnabled then
-            local sessionCtx = { sessionId = sid, identity = cachedSnapshot.identity, ply = ply }
-            local positionKey = EngineCore.positionKey(sessionCtx, cachedSnapshot.board, cachedSnapshot.turn)
+        if MobileSupport.cachedSnapshot and aiEnabled then
+            local sessionCtx = { sessionId = sid, identity = MobileSupport.cachedSnapshot.identity, ply = ply }
+            local positionKey = EngineCore.positionKey(sessionCtx, MobileSupport.cachedSnapshot.board, MobileSupport.cachedSnapshot.turn)
 
             if EngineCore.ponderEnabled
                 and not analyzing
-                and cachedSnapshot.turn ~= selectedSide then
-                EngineCore.onOpponentTurn(sessionCtx, cachedSnapshot.board, positionKey, selectedSide, engineMode)
-            elseif EngineCore.premove.move and cachedSnapshot.turn == selectedSide then
+                and MobileSupport.cachedSnapshot.turn ~= selectedSide then
+                EngineCore.onOpponentTurn(sessionCtx, MobileSupport.cachedSnapshot.board, positionKey, selectedSide, engineMode)
+            elseif EngineCore.premove.move and MobileSupport.cachedSnapshot.turn == selectedSide then
                 EngineCore.clearPremove()
             end
 
             if autoEnabled
                 and not analyzing
-                and cachedSnapshot.turn == selectedSide then
+                and MobileSupport.cachedSnapshot.turn == selectedSide then
                 local signature = positionKey
                     .. "|" .. engineMode
                     .. "|" .. EngineCore.enginePreference
