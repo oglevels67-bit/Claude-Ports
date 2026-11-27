@@ -160,9 +160,9 @@ local MATE_SCORE = 1000000
 local TOP_MOVE_COUNT = 3
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 1.40, softLimit = 0.48, maxDepth = 30, minDepth = 6, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
-    Blitz = { timeLimit = 4.80, softLimit = 1.65, maxDepth = 38, minDepth = 7, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
-    Deep = { timeLimit = 15.00, softLimit = 5.60, maxDepth = 50, minDepth = 8, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
+    Instant = { timeLimit = 1.30, softLimit = 0.45, maxDepth = 30, minDepth = 5, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
+    Blitz = { timeLimit = 4.40, softLimit = 1.50, maxDepth = 38, minDepth = 6, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
+    Deep = { timeLimit = 13.50, softLimit = 4.80, maxDepth = 50, minDepth = 7, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
 }
 
 local ENGINE_MODE_ORDER = { "Instant", "Blitz", "Deep" }
@@ -2625,8 +2625,8 @@ local nodes = 0
 local stopFlag = false
 local deadline = 0
 local yieldFn, cancelFn
-local yieldEvery = 0.032
-local yieldMin, yieldMax = 0.008, 0.022
+local yieldEvery = 0.006
+local yieldMin, yieldMax = 0.0020, 0.0070
 local nextYield = 0
 local searchStart = 0
 local selDepth = 0
@@ -2646,9 +2646,10 @@ local function checkLimits()
 	end
 	if yieldFn and now >= nextYield then
 		local waited = yieldFn()
-		-- aim for ~82% of each frame being search: slice = 4.5 x the time a frame costs without us
+		-- stay within a 60fps-friendly frame slice (~35-45% of a frame) so UI/board never stutter
 		if type(waited) == "number" and waited > 0 then
-			local slice = waited * 4.5
+			if waited > 0.025 then waited = 0.025 end
+			local slice = waited * 0.50
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
@@ -2694,7 +2695,7 @@ local ttGeneration = 1
 local T = { -- search tuning constants (one table: the engine is close to Lua's 200-locals limit)
 	LMR_DIV = 2.25, LMR_BASE = 0.65, RFP = 85, RFP_DEPTH = 7,
 	FUT_BASE = 100, FUT_STEP = 90, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
-	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 12, SEE_PRUNE = 80, DELTA = 200,
+	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 28, SEE_PRUNE = 80, DELTA = 200,
 }
 local FEAT = { qchecks = false, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
@@ -2886,7 +2887,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 2048 == 0 then
+	if nodes % 512 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -3010,7 +3011,7 @@ local function qsearch(alpha, beta, ply, chk, qd)
 
 	-- first quiescence ply: also try quiet checking moves that do not hang the piece
 	-- (finds forcing tactics a plain capture search cannot see)
-	if FEAT.qchecks and qd == 0 and not incheck and best < beta and stand + 250 >= alpha and ply < MAXPLY - 4 then
+	if FEAT.qchecks and qd == 0 and not incheck and best < beta and stand + 220 >= alpha and ply < MAXPLY - 4 and ((beta - alpha) > 1 or ply <= 8) then
 		local n2 = generate(list, false)
 		for i = 1, n2 do
 			local m = list[i]
@@ -3064,7 +3065,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 2048 == 0 then
+	if nodes % 512 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -3180,14 +3181,15 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 			end
 		end
 		-- ProbCut: shallow reduced-depth verification of winning captures
-		if depth >= 5 and abs(beta) < MATE_BOUND and staticEval + 120 >= beta + 220 then
+		if depth >= 5 and abs(beta) < MATE_BOUND and staticEval >= beta + 145 then
 			local pcBeta = beta + 220
 			local pcList, pcScores = MV[ply], MSC[ply]
 			local pcN = generate(pcList, true)
 			scoreMoves(pcList, pcScores, pcN, 0, ply, 0)
 			for pci = 1, pcN do
 				local pcm = pickMove(pcList, pcScores, pcN, pci)
-				if see(pcm) >= 0 and makeMove(pcm, false) then
+				local pcSee = see(pcm)
+				if pcSee >= 0 and staticEval + pcSee >= pcBeta - 60 and makeMove(pcm, false) then
 					local pcRest = pcm // 128
 					local pcScore = -search(depth - 4, -pcBeta, -pcBeta + 1, ply + 1, false, true, givesCheckAfter(pcm % 128, pcRest % 128, (pcRest // 128) // 8, 3 - side))
 					unmakeMove(pcm)
@@ -3278,7 +3280,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					skip = true -- late move pruning
 				elseif depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha then
 					skip = true -- futility pruning
-				elseif depth <= 2 and HISTORY[((3 - side == 1) and 0 or 16384) + from * 128 + to] < -4500 then
+				elseif depth <= 2 and HISTORY[((3 - side == 1) and 0 or 16384) + from * 128 + to] < -7000 then
 					skip = true -- history leaf pruning
 				end
 			end
@@ -5256,9 +5258,9 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.032
-	yieldMin = opts.yieldMin or 0.008
-	yieldMax = opts.yieldMax or 0.022
+	yieldEvery = opts.yieldEvery or 0.006
+	yieldMin = opts.yieldMin or 0.0020
+	yieldMax = opts.yieldMax or 0.0070
 	rootSide = side
 
 	rootInCheck = inCheck()
@@ -8507,31 +8509,44 @@ do
                 only[string.lower(u)] = true
             end
         end
-        local waited = os.clock()
-        while Claude1.isRunning() do
-            if not alive() or os.clock() - waited > 6.0 then
+        local res = nil
+        for attempt = 1, 3 do
+            local waited = os.clock()
+            while Claude1.isRunning() or (EngineCore.foregroundWanted or 0) > 0 do
+                if not alive() or os.clock() - waited > 6.0 then
+                    return nil
+                end
+                task.wait(0.05)
+            end
+            res = Claude1.search({
+                fen = fen,
+                timeLimit = 0.34,
+                softLimit = 0.20,
+                minDepth = 4,
+                maxDepth = 14,
+                multiPV = only and 1 or 3,
+                style = "Normal",
+                useBook = false,
+                qchecks = false,
+                singular = false,
+                yield = task.wait,
+                yieldEvery = 0.005,
+                yieldMin = 0.0015,
+                yieldMax = 0.0038,
+                onlyMoves = only,
+                cancel = function()
+                    return not alive() or (EngineCore.foregroundWanted or 0) > 0
+                end,
+            })
+            if not alive() then
                 return nil
             end
-            task.wait(0.05)
+            if res and res.cancelled and (EngineCore.foregroundWanted or 0) > 0 then
+                task.wait(0.08)
+            else
+                break
+            end
         end
-        local res = Claude1.search({
-            fen = fen,
-            timeLimit = 0.42,
-            softLimit = 0.24,
-            minDepth = 4,
-            maxDepth = 16,
-            multiPV = only and 1 or 3,
-            style = "Normal",
-            useBook = false,
-            qchecks = true,
-            singular = true,
-            yield = task.wait,
-            yieldEvery = 0.032,
-            yieldMin = 0.008,
-            yieldMax = 0.022,
-            onlyMoves = only,
-            cancel = function() return not alive() end,
-        })
         local whiteToMove = string.match(fen, "^%S+ (%a)") == "w"
         local function lineToApi(line, depthVal)
             local out = {
@@ -9215,11 +9230,12 @@ end
 -- ============================================================================
 -- Claude 6 Gemini Edition EngineCore Integration: Search, Ponder, Premove
 -- ============================================================================
-EngineCore.CLAUDE_YIELD_INTERVAL = 0.032
-EngineCore.CLAUDE_YIELD_MIN = 0.008
-EngineCore.CLAUDE_YIELD_MAX = 0.022
-EngineCore.PONDER_YIELD_MIN = 0.008
-EngineCore.PONDER_YIELD_MAX = 0.020
+EngineCore.CLAUDE_YIELD_INTERVAL = 0.006
+EngineCore.CLAUDE_YIELD_MIN = 0.0020
+EngineCore.CLAUDE_YIELD_MAX = 0.0070
+EngineCore.PONDER_YIELD_MIN = 0.0012
+EngineCore.PONDER_YIELD_MAX = 0.0034
+EngineCore.foregroundWanted = 0
 
 EngineCore.bestMoveOnly = false
 EngineCore.ponderEnabled = false
@@ -9297,19 +9313,33 @@ end
 
 function EngineCore.claudeSearch(board, selectedSide, options)
     local cancelCheck = options.cancelCheck
+    local isBackground = options.background == true
+    if not isBackground then
+        EngineCore.foregroundWanted = (EngineCore.foregroundWanted or 0) + 1
+    end
+
     local waitStarted = os.clock()
-    while Claude1.isRunning() do
+    while Claude1.isRunning() or (isBackground and (EngineCore.foregroundWanted or 0) > 0) do
         if not alive() or (cancelCheck and cancelCheck()) or os.clock() - waitStarted > 2.5 then
+            if not isBackground then
+                EngineCore.foregroundWanted = math.max(0, (EngineCore.foregroundWanted or 1) - 1)
+            end
             return nil
         end
         task.wait()
     end
 
     local function combinedCancel()
-        return not alive() or (cancelCheck ~= nil and cancelCheck() == true)
+        if not alive() or (cancelCheck ~= nil and cancelCheck() == true) then
+            return true
+        end
+        if isBackground and (EngineCore.foregroundWanted or 0) > 0 then
+            return true
+        end
+        return false
     end
 
-    return Claude1.search({
+    local ok, result = pcall(Claude1.search, {
         fen = options.fen or EngineCore.boardToFen(board, selectedSide),
         timeLimit = options.timeLimit,
         softLimit = options.softLimit,
@@ -9326,12 +9356,21 @@ function EngineCore.claudeSearch(board, selectedSide, options)
         multiPV = options.multiPV or TOP_MOVE_COUNT,
         style = options.style or EngineCore.enginePreference,
         yield = task.wait,
-        yieldEvery = EngineCore.CLAUDE_YIELD_INTERVAL,
+        yieldEvery = options.yieldEvery or EngineCore.CLAUDE_YIELD_INTERVAL,
         yieldMin = options.yieldMin or EngineCore.CLAUDE_YIELD_MIN,
         yieldMax = options.yieldMax or EngineCore.CLAUDE_YIELD_MAX,
+        onlyMoves = options.onlyMoves,
         cancel = combinedCancel,
         onProgress = options.onProgress,
     })
+
+    if not isBackground then
+        EngineCore.foregroundWanted = math.max(0, (EngineCore.foregroundWanted or 1) - 1)
+    end
+    if not ok then
+        return { lines = {}, error = tostring(result) }
+    end
+    return result
 end
 
 function EngineCore.staticRootCandidates(board, selectedSide)
@@ -9471,18 +9510,23 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
 
     local hardLimit, softLimit = mode.timeLimit, mode.softLimit
     local myClock = selectedSide == "white" and BoardTracker.lastWhiteClock or BoardTracker.lastBlackClock
+    local effectiveMinDepth = mode.minDepth
     if type(myClock) ~= "number" or myClock <= 0 then
         hardLimit = math.min(hardLimit, 12.0)
-        softLimit = math.min(softLimit, 5.2)
+        softLimit = math.min(softLimit, 4.8)
     else
-        hardLimit = math.min(hardLimit, math.max(0.30, myClock / 11))
-        softLimit = math.min(softLimit, math.max(0.10, myClock / 32))
-        if myClock < 25 then
-            softLimit = math.min(softLimit, 0.14)
-            hardLimit = math.min(hardLimit, 0.42)
+        hardLimit = math.min(hardLimit, math.max(0.35, myClock / 11))
+        softLimit = math.min(softLimit, math.max(0.14, myClock / 28))
+        if myClock < 10 then
+            softLimit = math.min(softLimit, 0.22)
+            hardLimit = math.min(hardLimit, 0.55)
+            effectiveMinDepth = math.min(effectiveMinDepth, 3)
+        elseif myClock < 25 then
+            effectiveMinDepth = math.min(effectiveMinDepth, 4)
         end
-        if myClock < 8 then
-            softLimit, hardLimit = 0.06, 0.18
+        if myClock < 4 then
+            softLimit, hardLimit = 0.08, 0.22
+            effectiveMinDepth = math.min(effectiveMinDepth, 2)
         end
     end
 
@@ -9490,7 +9534,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         timeLimit = hardLimit,
         softLimit = softLimit,
         maxDepth = mode.maxDepth,
-        minDepth = math.min(mode.minDepth, (myClock and myClock < 25) and 2 or mode.minDepth),
+        minDepth = effectiveMinDepth,
         easyMinDepth = mode.easyMinDepth,
         easyMargin = mode.easyMargin,
         easyReduce = mode.easyReduce,
@@ -9614,52 +9658,74 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
 end
 
 function EngineCore.revalidatePremove(uci, board, side, report)
-    if not uci or not report then
+    if not uci or not report or not EngineCore.premoveEnabled then
         return
     end
+    local normUci = EngineCore.normalizeCastlingUci(board, side, uci)
+    local legalMove = EngineCore.findLegalMoveByUci(board, side, normUci)
+    if not legalMove then
+        report("Premove " .. normUci .. " CANCELLED: no longer legal after opponent's move.", THEME.danger)
+        return
+    end
+
+    local targetHash = boardHash(board, side)
     task.spawn(function()
+        -- Yield briefly so foreground auto-analysis runs first without lock contention
+        task.wait(0.08)
         local started = os.clock()
-        while Claude1.isRunning() do
-            if not alive() or os.clock() - started > 1.5 then
+        while analyzing or (EngineCore.foregroundWanted or 0) > 0 or Claude1.isRunning() do
+            if not alive() or os.clock() - started > 4.0 then
                 return
             end
-            task.wait()
+            task.wait(0.06)
         end
-        if not alive() then
+        if not alive() or not MobileSupport.cachedSnapshot or boardHash(MobileSupport.cachedSnapshot.board, side) ~= targetHash then
             return
         end
-        local fen = EngineCore.boardToFen(board, side)
-        local legal = Claude1.legalMoves(fen)
-        if not legal then
-            report("Premove " .. uci .. " cancelled: position is not valid for you to move.", THEME.warning)
-            return
-        end
-        local isLegal = false
-        for _, move in ipairs(legal) do
-            if move == uci then
-                isLegal = true
-                break
+
+        -- Reuse foreground analysis result when available so we never double-search
+        if lastBoard and lastCandidates and #lastCandidates > 0 and boardHash(lastBoard, side) == targetHash then
+            local bestCand = lastCandidates[1]
+            local bestScore = side == "white" and bestCand.score or -bestCand.score
+            local myScore = nil
+            for _, c in ipairs(lastCandidates) do
+                if EngineCore.normalizeCastlingUci(board, side, moveToCoordinates(c.move)) == normUci then
+                    myScore = side == "white" and c.score or -c.score
+                    break
+                end
+            end
+            if myScore ~= nil then
+                local loss = bestScore - myScore
+                if loss <= 40 then
+                    report(string.format("Premove %s is still SAFE (%.2f from best).", normUci, loss / 100), THEME.success)
+                elseif loss <= 120 then
+                    report(string.format("Premove %s: CAUTION — %.2f worse than %s.", normUci, loss / 100, moveToCoordinates(bestCand.move)), THEME.warning)
+                else
+                    report(string.format("Premove %s is UNSAFE (%.2f worse) — play %s instead.", normUci, loss / 100, moveToCoordinates(bestCand.move)), THEME.danger)
+                end
+                return
             end
         end
-        if not isLegal then
-            report("Premove " .. uci .. " CANCELLED: no longer legal after opponent's move.", THEME.danger)
-            return
-        end
-        local common = {
-            fen = fen, timeLimit = 0.6, softLimit = 0.3, minDepth = 4, multiPV = 1, useBook = false,
-            style = "Normal", qchecks = true, singular = false, yield = task.wait, yieldMin = 0.01, yieldMax = 0.02,
-            cancel = function() return not alive() end,
-        }
-        local best = Claude1.search(common)
+
+        local fen = EngineCore.boardToFen(board, side)
+        local best = EngineCore.claudeSearch(board, side, {
+            fen = fen, timeLimit = 0.28, softLimit = 0.16, minDepth = 4, multiPV = 1, useBook = false,
+            style = "Normal", qchecks = false, singular = false, background = true,
+            yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
+        })
         if not alive() or not best or not best.lines or not best.lines[1] then
             return
         end
         local mine
-        if best.lines[1].uci == uci then
+        if best.lines[1].uci == normUci then
             mine = best.lines[1]
         else
-            common.onlyMoves = { [uci] = true }
-            local forced = Claude1.search(common)
+            local forced = EngineCore.claudeSearch(board, side, {
+                fen = fen, timeLimit = 0.24, softLimit = 0.14, minDepth = 4, multiPV = 1, useBook = false,
+                style = "Normal", qchecks = false, singular = false, background = true,
+                onlyMoves = { [normUci] = true },
+                yieldEvery = 0.005, yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
+            })
             mine = forced and forced.lines and forced.lines[1]
         end
         if not alive() or not mine then
@@ -9670,11 +9736,11 @@ function EngineCore.revalidatePremove(uci, board, side, report)
             loss = 9999
         end
         if loss <= 40 then
-            report(string.format("Premove %s is still SAFE (%.2f from best).", uci, loss / 100), THEME.success)
+            report(string.format("Premove %s is still SAFE (%.2f from best).", normUci, loss / 100), THEME.success)
         elseif loss <= 120 then
-            report(string.format("Premove %s: CAUTION — %.2f worse than %s.", uci, loss / 100, best.lines[1].uci), THEME.warning)
+            report(string.format("Premove %s: CAUTION — %.2f worse than %s.", normUci, loss / 100, best.lines[1].uci), THEME.warning)
         else
-            report(string.format("Premove %s is UNSAFE (%.2f worse) — play %s instead.", uci, loss / 100, best.lines[1].uci), THEME.danger)
+            report(string.format("Premove %s is UNSAFE (%.2f worse) — play %s instead.", normUci, loss / 100, best.lines[1].uci), THEME.danger)
         end
     end)
 end
@@ -9729,24 +9795,26 @@ function EngineCore.ponderOpponentTurn(generation, sessionCtx, board, side, mode
         return alive() and generation == EngineCore.ponderGeneration and EngineCore.ponderEnabled
     end
     local function cancelled()
-        return not ponderAlive()
+        return not ponderAlive() or (EngineCore.foregroundWanted or 0) > 0
     end
 
     local opponent = opposite(side)
     local fenP1 = EngineCore.boardToFen(board, opponent)
     local style = EngineCore.enginePreference
-    local rounds = { { 0.40, 0.22 }, { 1.0, 0.55 }, { 2.2, 1.3 }, { 4.5, 3.0 }, { 9.0, 6.0 } }
+    local rounds = { { 0.28, 0.16 }, { 0.68, 0.38 }, { 1.40, 0.85 } }
     local smooth, committed, committedMiss, challenger, challengerRounds = {}, nil, 0, nil, 0
 
-    for _, round in ipairs(rounds) do
+    for roundIdx, round in ipairs(rounds) do
         if not ponderAlive() then return end
 
         local oppResult = EngineCore.claudeSearch(board, opponent, {
             fen = fenP1,
             timeLimit = round[1], softLimit = round[2],
-            multiPV = 4, style = "Normal", useBook = false,
+            multiPV = 3, style = "Normal", useBook = false,
             easyMinDepth = 0, qchecks = false, singular = false,
+            background = true,
             cancelCheck = cancelled,
+            yieldEvery = 0.004,
             yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
         })
         if not ponderAlive() then return end
@@ -9767,18 +9835,23 @@ function EngineCore.ponderOpponentTurn(generation, sessionCtx, board, side, mode
             reply.weight = reply.weight / totalWeight
         end
 
+        local maxReplies = roundIdx >= 3 and 3 or 2
         local analysed = {}
         local covered = 0
         for index, reply in ipairs(replies) do
-            if index > 3 or not ponderAlive() then break end
+            if index > maxReplies or not ponderAlive() then break end
+            task.wait(0.05)
+            if not ponderAlive() then return end
             local fenC = Claude1.applyMove(fenP1, reply.uci)
             if fenC then
                 local result = EngineCore.claudeSearch(nil, side, {
                     fen = fenC,
                     timeLimit = round[1] * 0.8, softLimit = round[2] * 0.7,
                     multiPV = TOP_MOVE_COUNT, style = style, useBook = false,
-                    easyMinDepth = 0, qchecks = true, singular = false,
+                    easyMinDepth = 0, qchecks = (roundIdx >= 3), singular = false,
+                    background = true,
                     cancelCheck = cancelled,
+                    yieldEvery = 0.004,
                     yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
                 })
                 if not ponderAlive() then return end
@@ -9876,7 +9949,7 @@ function EngineCore.ponderOpponentTurn(generation, sessionCtx, board, side, mode
                 pcall(EngineCore.refreshPremoveArrow)
             end
         end
-        task.wait(0.05)
+        task.wait(0.10)
     end
 end
 
@@ -9888,6 +9961,10 @@ function EngineCore.onOpponentTurn(sessionCtx, board, positionKey, side, modeNam
     EngineCore.ponderPositionKey = positionKey
     local generation = EngineCore.ponderGeneration
     task.spawn(function()
+        task.wait(0.10)
+        if not alive() or generation ~= EngineCore.ponderGeneration or not EngineCore.ponderEnabled then
+            return
+        end
         local ok, err = pcall(EngineCore.ponderOpponentTurn, generation, sessionCtx, board, side, modeName)
         if not ok then
             warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
@@ -9900,7 +9977,7 @@ function EngineCore.ponderPredicted(generation, board, best, side, modeName)
         return alive() and generation == EngineCore.ponderGeneration and EngineCore.ponderEnabled
     end
     local function cancelled()
-        return not ponderAlive()
+        return not ponderAlive() or (EngineCore.foregroundWanted or 0) > 0
     end
 
     local fenA = EngineCore.boardToFen(board, side)
@@ -9913,14 +9990,16 @@ function EngineCore.ponderPredicted(generation, board, best, side, modeName)
     local boardC = best.reply._nextBoard or applyMove(nextBoard, best.reply)
     local style = EngineCore.enginePreference
 
-    for _, round in ipairs({ { 1.2, 0.7 }, { 3.0, 2.0 }, { 7.0, 5.0 }, { 14.0, 10.0 } }) do
+    for roundIdx, round in ipairs({ { 0.55, 0.30 }, { 1.25, 0.70 } }) do
         if not ponderAlive() then return end
         local result = EngineCore.claudeSearch(nil, side, {
             fen = fenC,
             timeLimit = round[1], softLimit = round[2],
             multiPV = TOP_MOVE_COUNT, style = style, useBook = false,
-            easyMinDepth = 0, qchecks = true, singular = true,
+            easyMinDepth = 0, qchecks = (roundIdx >= 2), singular = false,
+            background = true,
             cancelCheck = cancelled,
+            yieldEvery = 0.004,
             yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
         })
         if not ponderAlive() then return end
@@ -9930,7 +10009,7 @@ function EngineCore.ponderPredicted(generation, board, best, side, modeName)
                 EngineCore.storePonderPlan(boardC, side, modeName, candidates, result.depth, result.opening, result.gambit)
             end
         end
-        task.wait(0.05)
+        task.wait(0.08)
     end
 end
 
@@ -9945,6 +10024,10 @@ function EngineCore.afterFinalDisplay(board, sessionCtx, candidates, searchInfo,
     EngineCore.cancelPonder(false)
     local generation = EngineCore.ponderGeneration
     task.spawn(function()
+        task.wait(0.12)
+        if not alive() or generation ~= EngineCore.ponderGeneration or not EngineCore.ponderEnabled then
+            return
+        end
         local ok, err = pcall(EngineCore.ponderPredicted, generation, board, best, side, modeName)
         if not ok then
             warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
@@ -13014,7 +13097,7 @@ task.spawn(function()
                     EngineCore.lastObservedPositionKey = positionKey
                 end
 
-                local pendingPremove = EngineCore.premove.uci
+                local pendingPremove = EngineCore.premoveEnabled and EngineCore.premove.uci or nil
                 EngineCore.cancelPonder(true)
                 if pendingPremove and snapshot.turn == selectedSide then
                     EngineCore.revalidatePremove(pendingPremove, snapshot.board, selectedSide, function(text, color)
