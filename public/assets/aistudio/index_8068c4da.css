@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #0E1016;
+    color: #F6F3EE;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+@keyframes claude-pill-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.76);
+    opacity: 0.65;
+  }
+  45% {
+    transform: translate(-50%, -50%) scale(1.06);
+    opacity: 0.99;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.99;
+  }
+}
+
+.claude-pill-enter {
+  animation: claude-pill-pop 160ms ease-out forwards;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(122, 162, 247, 0.45);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(122, 162, 247, 0.75);
+}

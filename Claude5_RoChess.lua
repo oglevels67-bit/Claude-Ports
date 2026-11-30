@@ -155,12 +155,12 @@ end
 -- ============================================================================
 local GUI_NAME = "Claude6GeminiHub"
 local OVERLAY_GUI_NAME = "Claude6Gemini_2DOverlay"
-local AUTO_SCAN_INTERVAL = 0.08
+local AUTO_SCAN_INTERVAL = 0.035
 local MATE_SCORE = 1000000
 local TOP_MOVE_COUNT = 3
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 1.90, softLimit = 0.85, maxDepth = 30, minDepth = 6, easyMinDepth = 9, easyMargin = 165, easyReduce = 2, qchecks = false, singular = false },
+    Instant = { timeLimit = 0.24, softLimit = 0.11, maxDepth = 24, minDepth = 4, easyMinDepth = 0, easyMargin = 120, easyReduce = 2, qchecks = false, singular = false },
     Blitz = { timeLimit = 4.40, softLimit = 1.50, maxDepth = 38, minDepth = 6, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
     Deep = { timeLimit = 13.50, softLimit = 4.80, maxDepth = 50, minDepth = 7, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
 }
@@ -2013,7 +2013,7 @@ local MOB_N, MOB_B, MOB_R, MOB_Q = 4, 3, 2, 1
 local ATK_UNIT = { 0, 2, 2, 3, 5, 0 }
 local attackBoost = 1.35
 local THREAT = { [2] = 18, [3] = 18, [4] = 30, [5] = 40 }
-local LAZY = 260
+local LAZY = 200
 
 local function kdist(a, b)
 	local dr = PRE.R[a] - PRE.R[b]
@@ -2640,15 +2640,19 @@ local function checkLimits()
 		return
 	end
 	if yieldFn and now >= nextYield then
+		local y0 = clock()
 		local waited = yieldFn()
-		-- stay within a 60fps-friendly frame slice (~30% for foreground, capped lower by yieldMax for background)
+		local y1 = clock()
+		T._wait = (T._wait or 0) + (y1 - y0)
+		-- stay within a 60fps-friendly frame slice (~30% default, ~48% blitz burst, ~85% for short Instant/bullet bursts)
 		if type(waited) == "number" and waited > 0 then
 			if waited > 0.025 then waited = 0.025 end
-			local slice = waited * 0.30
+			local frac = (yieldMax >= 0.012) and 0.85 or ((yieldMax >= 0.008) and 0.48 or 0.30)
+			local slice = waited * frac
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
-		nextYield = clock() + yieldEvery
+		nextYield = y1 + yieldEvery
 		if cancelFn and cancelFn() then
 			stopFlag = true
 		end
@@ -2692,6 +2696,11 @@ local T = { -- search tuning constants (one table: the engine is close to Lua's 
 	FUT_BASE = 90, FUT_STEP = 85, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
 	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 25, SEE_PRUNE = 80, DELTA = 200, MIN_GEN = 1,
 }
+T.QUIETS = {}
+for qi = 0, MAXPLY + 4 do
+	T.QUIETS[qi] = {}
+end
+T._wait = 0
 local FEAT = { qchecks = false, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
 function Claude1.tune(p)
@@ -2882,7 +2891,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 128 == 0 then
+	if nodes % 256 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -3082,7 +3091,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 128 == 0 then
+	if nodes % 256 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -3254,7 +3263,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 	local bestMove = 0
 	local legal = 0
 	local quietsTried = 0
-	local quiets = nil
+	local quiets = T.QUIETS[ply]
 
 	for i = 1, n do
 		local m = pickMove(list, scores, n, i)
@@ -3346,7 +3355,6 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 
 				if isQuiet and score <= alpha then
 					quietsTried = quietsTried + 1
-					if not quiets then quiets = {} end
 					quiets[quietsTried] = m
 				end
 
@@ -5350,6 +5358,7 @@ local function searchCore(opts)
 	evGen = evGen + 1
 	ttGeneration = ttGeneration + 1
 	nodes = 0
+	T._wait = 0
 	stopFlag = false
 	selDepth = 0
 	searchStart = clock()
@@ -5492,7 +5501,8 @@ local function searchCore(opts)
 			end
 			if scoreDrop >= 30 then soft = math.min(soft * 1.6, hardLimit * 0.85) end
 			if changed then soft = math.min(soft * 1.25, hardLimit * 0.85) end
-			local enoughWork = (bookMove ~= nil) or (#rootMoves <= 1) or nodes >= 16000 or elapsed >= hardLimit * 0.72
+			local nodeFloor = (softLimit <= 0.16) and 2800 or ((softLimit <= 0.45) and 6000 or 14000)
+			local enoughWork = (bookMove ~= nil) or (#rootMoves <= 1) or nodes >= nodeFloor or elapsed >= hardLimit * 0.72
 			if enoughWork and elapsed >= soft then
 				result.stop = 'soft'
 				break
@@ -5540,7 +5550,9 @@ local function searchCore(opts)
 			local K2 = math.min(K - 1, #others)
 			local now = clock()
 			local used = now - searchStart
-			local budget = math.min(hardLimit * 0.5, math.max(0.04, used * 0.55))
+			local budget = (hardLimit <= 1.0)
+				and math.min(hardLimit * 0.22, math.max(0.02, used * 0.25))
+				or math.min(hardLimit * 0.5, math.max(0.04, used * 0.55))
 			local deadline2 = now + budget
 			if deadline2 > searchStart + hardLimit + 0.05 then
 				deadline2 = searchStart + hardLimit + 0.05
@@ -5548,7 +5560,9 @@ local function searchCore(opts)
 			stopFlag = false
 			deadline = deadline2
 			local top2 = nil
-			local maxD2 = math.max(2, finalDepth - 1)
+			local maxD2 = (hardLimit <= 1.0)
+				and math.min(4, math.max(2, finalDepth - 1))
+				or math.max(2, finalDepth - 1)
 			for d = 2, maxD2 do
 				local t = rootMulti(others, d, K2)
 				if not t then
@@ -5668,6 +5682,7 @@ local function searchCore(opts)
 	end
 	result.nodes = nodes
 	result.elapsed = clock() - searchStart
+	result.cpuTime = math.max(0.0001, result.elapsed - (T._wait or 0))
 	result.nps = result.elapsed > 0 and floor(nodes / result.elapsed) or 0
 	result.cancelled = cancelFn ~= nil and cancelFn() == true
 	result.timedOut = (not result.cancelled) and clock() >= deadline
@@ -6457,7 +6472,7 @@ function EngineCore.rebindLegalCandidates(board, selectedSide, candidates)
     return rebound
 end
 
-function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidate, cancelCheck)
+function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidate, cancelCheck, fastMode)
     if not candidate or not candidate.move then
         return false, "missing move", false
     end
@@ -6468,6 +6483,10 @@ function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidat
     local nextBoard = candidate.move._nextBoard or applyMove(board, candidate.move)
     if isKingInCheck(nextBoard, selectedSide) then
         return false, "leaves the king in check", false
+    end
+
+    if fastMode or (candidate.provider == "Claude 6 Gemini Edition" and (tonumber(candidate.depth) or 0) >= 4) then
+        return true, nil, false
     end
 
     local enemy = opposite(selectedSide)
@@ -6503,7 +6522,7 @@ function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidat
             and reply.capture.kind == "queen" then
             queenCaptured = true
         end
-        if index % 2 == 0 and os.clock() - sliceStart >= 0.0022 then
+        if index % 4 == 0 and os.clock() - sliceStart >= 0.0040 then
             task.wait()
             sliceStart = os.clock()
         end
@@ -6532,14 +6551,14 @@ function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidat
     return true, candidate.safetyWarning, false
 end
 
-function EngineCore.filterSafetyCandidates(board, selectedSide, candidates, cancelCheck)
+function EngineCore.filterSafetyCandidates(board, selectedSide, candidates, cancelCheck, fastMode)
     local safe = {}
     local rejected = {}
     local rebound = EngineCore.rebindLegalCandidates(board, selectedSide, candidates)
 
     for _, candidate in ipairs(rebound) do
         local accepted, reason, wasCancelled =
-            EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidate, cancelCheck)
+            EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidate, cancelCheck, fastMode)
         if wasCancelled then
             return {}, rejected, true
         end
@@ -9631,26 +9650,31 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
 
     local style = EngineCore.enginePreference
     local phaseText = "Claude 6.0 (" .. style .. ") searching"
-    local lineCount = EngineCore.bestMoveOnly and 1 or TOP_MOVE_COUNT
-
     local hardLimit, softLimit = mode.timeLimit, mode.softLimit
     local myClock = selectedSide == "white" and BoardTracker.lastWhiteClock or BoardTracker.lastBlackClock
+    local isBulletQuick = (modeName == "Instant") or (type(myClock) == "number" and myClock > 0 and myClock < 45)
+    local lineCount = (EngineCore.bestMoveOnly or isBulletQuick) and 1 or TOP_MOVE_COUNT
     local effectiveMinDepth = mode.minDepth
     if type(myClock) ~= "number" or myClock <= 0 then
         hardLimit = math.min(hardLimit, 12.0)
         softLimit = math.min(softLimit, 4.8)
     else
-        hardLimit = math.min(hardLimit, math.max(0.35, myClock / 11))
-        softLimit = math.min(softLimit, math.max(0.14, myClock / 28))
+        hardLimit = math.min(hardLimit, math.max(0.22, myClock / 18))
+        softLimit = math.min(softLimit, math.max(0.09, myClock / 48))
         if myClock < 10 then
-            softLimit = math.min(softLimit, 0.22)
-            hardLimit = math.min(hardLimit, 0.55)
+            softLimit = math.min(softLimit, 0.11)
+            hardLimit = math.min(hardLimit, 0.24)
             effectiveMinDepth = math.min(effectiveMinDepth, 3)
         elseif myClock < 25 then
+            softLimit = math.min(softLimit, 0.18)
+            hardLimit = math.min(hardLimit, 0.38)
             effectiveMinDepth = math.min(effectiveMinDepth, 4)
+        elseif myClock < 65 then
+            softLimit = math.min(softLimit, 0.30)
+            hardLimit = math.min(hardLimit, 0.62)
         end
         if myClock < 4 then
-            softLimit, hardLimit = 0.08, 0.22
+            softLimit, hardLimit = 0.05, 0.12
             effectiveMinDepth = math.min(effectiveMinDepth, 2)
         end
     end
@@ -9667,19 +9691,15 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         singular = mode.singular,
         multiPV = lineCount,
         style = style,
+        yieldEvery = isBulletQuick and 0.0135 or nil,
+        yieldMin = isBulletQuick and 0.0060 or nil,
+        yieldMax = isBulletQuick and 0.0145 or nil,
         cancelCheck = cancelCheck,
         onProgress = function(snapshot)
             if cancelled() or not progressCallback then
                 return
             end
-            local partial = EngineCore.claudeLinesToCandidates(board, selectedSide, snapshot.lines)
-            if #partial == 0 then
-                return
-            end
-            for _, candidate in ipairs(partial) do
-                candidate.provisional = true
-            end
-            pcall(progressCallback, partial, {
+            pcall(progressCallback, nil, {
                 depth = snapshot.depth,
                 nodes = snapshot.nodes,
                 elapsed = snapshot.elapsed,
@@ -12300,7 +12320,9 @@ local function runAnalysis(generation)
     end
 
     MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
-    updateThreatPage(board)
+    if analysisMode ~= "Instant" or activeTab == "Threats" then
+        updateThreatPage(board)
+    end
 
     local positionChanged = not lastBoard or boardHash(lastBoard, analysisSide) ~= boardHash(board, analysisSide)
     if positionChanged then
@@ -12318,9 +12340,11 @@ local function runAnalysis(generation)
         THEME.accent2
     )
 
-    task.wait()
-    if analysisCancelled() then
-        return
+    if analysisMode ~= "Instant" then
+        task.wait()
+        if analysisCancelled() then
+            return
+        end
     end
 
     local function showSearchProgress(_, progressInfo)
@@ -12433,8 +12457,10 @@ local function runAnalysis(generation)
         searchInfo.provider = "Book safety fallback"
     end
 
+    local fastSafety = (analysisMode == "Instant") or (type(analysisClock) == "number" and analysisClock > 0 and analysisClock < 35)
+
     local safeCandidates, rejectedCandidates, safetyCancelled =
-        EngineCore.filterSafetyCandidates(board, analysisSide, filteredCandidates, analysisCancelled)
+        EngineCore.filterSafetyCandidates(board, analysisSide, filteredCandidates, analysisCancelled, fastSafety)
     if safetyCancelled or analysisCancelled() then
         return
     end
