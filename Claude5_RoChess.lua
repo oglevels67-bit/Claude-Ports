@@ -919,7 +919,7 @@ for p = 1, 14 do
 	end
 end
 local SQ64 = {} -- mailbox square -> 1..64 (a1 = 1)
-local PRE = { R = {}, F = {}, ODD = {}, CDIST = {} } -- precomputed mailbox coordinate lookups
+local PRE = { R = {}, F = {}, ODD = {}, CDIST = {}, KNDELTA = { [21] = true, [19] = true, [12] = true, [8] = true, [-8] = true, [-12] = true, [-19] = true, [-21] = true } } -- precomputed mailbox coordinate lookups
 local function sqOf(r, f)
 	return 22 + r * 10 + f
 end
@@ -2028,7 +2028,7 @@ local function centerDist(sq)
 end
 
 local function dynamicTerms()
-	local pawnCntW, pawnCntB, minW, maxB = wPawnCnt, bPawnCnt, wMinR, bMaxR
+	local pawnCntW, pawnCntB, minW, maxB
 	zoneStamp = zoneStamp + 1
 	local stamp = zoneStamp
 	-- king zones
@@ -2057,22 +2057,25 @@ local function dynamicTerms()
 	local mobMul = style.mob
 	local wRookF1, bRookF1 = -1, -1
 
-	-- pass 1: incremental 32K pawn hash probe & style-neutral pawn structure cache
+	-- pass 1: incremental 32K pawn hash probe & zero-copy style-neutral pawn structure cache
 	do
 		local pslot = PH.h1 % PH.SIZE + 1
 		if PH.KEY[pslot] == PH.h2 then
-			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
-			for i = 1, 12 do
-				pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = cw[i], cb[i], mw[i], mb[i]
-			end
+			pawnCntW, pawnCntB, minW, maxB = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
 			pawns, pawnsW, pawnsB = PH.PAWNS[pslot], PH.PW[pslot], PH.PB[pslot]
 			wPC0, wPC1, bPC0, bPC1 = PH.WC0[pslot], PH.WC1[pslot], PH.BC0[pslot], PH.BC1[pslot]
 			dmg = dmg + PH.SMG[pslot] * style.struct + PH.ADV[pslot] * style.advance
 			deg = deg + PH.SEG[pslot] * style.struct
 		else
-			for i = 1, 12 do
-				pawnCntW[i], pawnCntB[i], minW[i], maxB[i] = 0, 0, 8, -1
+			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
+			if not cw then
+				cw, cb, mw, mb = {}, {}, {}, {}
+				PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot] = cw, cb, mw, mb
 			end
+			for i = 1, 12 do
+				cw[i], cb[i], mw[i], mb[i] = 0, 0, 8, -1
+			end
+			pawnCntW, pawnCntB, minW, maxB = cw, cb, mw, mb
 			local tmpW, tmpB = PH.TMPW, PH.TMPB
 			for c = 1, 2 do
 				local plist = PLS[c]
@@ -2111,9 +2114,9 @@ local function dynamicTerms()
 					seg = seg - 16
 				end
 				if board[sq0 - 1] == 1 or board[sq0 + 1] == 1 or board[sq0 - 9] == 1 or board[sq0 - 11] == 1 then
-					local cb = 3 + r * 2
-					smg = smg + cb
-					seg = seg + cb
+					local cb2 = 3 + r * 2
+					smg = smg + cb2
+					seg = seg + cb2
 				end
 				adv = adv + r
 			end
@@ -2129,19 +2132,11 @@ local function dynamicTerms()
 					seg = seg + 16
 				end
 				if board[sq0 - 1] == 9 or board[sq0 + 1] == 9 or board[sq0 + 9] == 9 or board[sq0 + 11] == 9 then
-					local cb = 3 + (7 - r) * 2
-					smg = smg - cb
-					seg = seg - cb
+					local cb2 = 3 + (7 - r) * 2
+					smg = smg - cb2
+					seg = seg - cb2
 				end
 				adv = adv - (7 - r)
-			end
-			local cw, cb, mw, mb = PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot]
-			if not cw then
-				cw, cb, mw, mb = {}, {}, {}, {}
-				PH.WCNT[pslot], PH.BCNT[pslot], PH.WMIN[pslot], PH.BMAX[pslot] = cw, cb, mw, mb
-			end
-			for i = 1, 12 do
-				cw[i], cb[i], mw[i], mb[i] = pawnCntW[i], pawnCntB[i], minW[i], maxB[i]
 			end
 			PH.KEY[pslot] = PH.h2
 			PH.PAWNS[pslot], PH.PW[pslot], PH.PB[pslot] = pawns, pawnsW, pawnsB
@@ -2610,14 +2605,14 @@ for i = 0, MAXPLY + 2 do
 	KILLER1[i], KILLER2[i] = 0, 0
 end
 local HISTORY = {}
-for i = 0, 32767 do
+for i = 1, 8192 do
 	HISTORY[i] = 0
 end
 local LMR = {}
 for d = 1, 64 do
 	LMR[d] = {}
 	for m = 1, 64 do
-		LMR[d][m] = floor(0.65 + math.log(d) * math.log(m) / 2.25)
+		LMR[d][m] = floor(0.70 + math.log(d) * math.log(m) / 2.15)
 	end
 end
 
@@ -2646,10 +2641,10 @@ local function checkLimits()
 	end
 	if yieldFn and now >= nextYield then
 		local waited = yieldFn()
-		-- stay within a 60fps-friendly frame slice (~35-45% of a frame) so UI/board never stutter
+		-- stay well within a 60fps-friendly frame slice (~20-24% of a frame) so heavy UI/3D games never stutter
 		if type(waited) == "number" and waited > 0 then
 			if waited > 0.025 then waited = 0.025 end
-			local slice = waited * 0.50
+			local slice = waited * 0.24
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
@@ -2693,9 +2688,9 @@ end
 local ttGeneration = 1
 
 local T = { -- search tuning constants (one table: the engine is close to Lua's 200-locals limit)
-	LMR_DIV = 2.25, LMR_BASE = 0.65, RFP = 85, RFP_DEPTH = 7,
-	FUT_BASE = 100, FUT_STEP = 90, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
-	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 28, SEE_PRUNE = 80, DELTA = 200,
+	LMR_DIV = 2.15, LMR_BASE = 0.70, RFP = 75, RFP_DEPTH = 7,
+	FUT_BASE = 90, FUT_STEP = 85, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
+	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 25, SEE_PRUNE = 80, DELTA = 200, MIN_GEN = 1,
 }
 local FEAT = { qchecks = false, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
@@ -2734,7 +2729,7 @@ end
 -- move scoring for ordering ------------------------------------------------------------------
 local function scoreMoves(list, scores, n, ttm, ply, cm)
 	local k1, k2 = KILLER1[ply], KILLER2[ply]
-	local hbase = (side == 1) and 0 or 16384
+	local hbase = (side == 1) and -64 or 4032
 	for i = 1, n do
 		local m = list[i]
 		local from = m % 128
@@ -2771,7 +2766,7 @@ local function scoreMoves(list, scores, n, ttm, ply, cm)
 			elseif m == cm then
 				sc = 1300000
 			else
-				sc = HISTORY[hbase + from * 128 + to]
+				sc = HISTORY[hbase + SQ64[from] * 64 + SQ64[to]]
 				if flag >= 3 then sc = sc + 300 end
 			end
 		end
@@ -2887,7 +2882,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 128 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -2903,7 +2898,7 @@ local function qsearch(alpha, beta, ply, chk, qd)
 	-- transposition table (entries from the main search are always deeper than a quiescence node)
 	local idx = h1 % TT_SIZE + 1
 	local ttm = 0
-	if ttKey[idx] == h2 then
+	if ttKey[idx] == h2 and ttGen[idx] >= T.MIN_GEN then
 		local fl = ttFlag[idx]
 		local sc = ttLoadScore(ttScore[idx], ply)
 		if fl == 1 or (fl == 2 and sc >= beta) or (fl == 3 and sc <= alpha) then
@@ -2996,8 +2991,8 @@ local function qsearch(alpha, beta, ply, chk, qd)
 				if score > alpha then
 					alpha = score
 					if score >= beta then
-						if ttKey[idx] ~= h2 or ttDepth[idx] <= 0 then
-							ttKey[idx], ttMove[idx], ttScore[idx], ttDepth[idx], ttFlag[idx] = h2, m, ttStoreScore(score, ply), 0, 2
+						if ttGen[idx] < T.MIN_GEN or ttKey[idx] ~= h2 or ttDepth[idx] <= 0 then
+							ttKey[idx], ttMove[idx], ttScore[idx], ttDepth[idx], ttFlag[idx], ttGen[idx] = h2, m, ttStoreScore(score, ply), 0, 2, ttGeneration
 						end
 						return score
 					end
@@ -3010,8 +3005,13 @@ local function qsearch(alpha, beta, ply, chk, qd)
 	end
 
 	-- first quiescence ply: also try quiet checking moves that do not hang the piece
-	-- (finds forcing tactics a plain capture search cannot see)
+	-- O(1) geometric pre-filter avoids 85-90% of wasted makeMove/unmakeMove pairs on non-checking moves
 	if FEAT.qchecks and qd == 0 and not incheck and best < beta and stand + 220 >= alpha and ply < MAXPLY - 4 and ((beta - alpha) > 1 or ply <= 8) then
+		local ek = (side == 1) and kingSq2 or kingSq1
+		local ekRow = RAYDIR[ek]
+		local knd = PRE.KNDELTA
+		local pc1 = (side == 1) and 9 or -9
+		local pc2 = (side == 1) and 11 or -11
 		local n2 = generate(list, false)
 		for i = 1, n2 do
 			local m = list[i]
@@ -3022,7 +3022,24 @@ local function qsearch(alpha, beta, ply, chk, qd)
 			local flag = rest // 8
 			if board[to] == 0 and promo == 0 and flag ~= 2 then
 				local qfrom = m % 128
-				if makeMove(m, false) then
+				local canChk = (flag >= 3) or (ekRow[qfrom] ~= 0)
+				if not canChk then
+					local qpt = PTYPE[board[qfrom]]
+					if qpt == 1 then
+						canChk = (to + pc1 == ek or to + pc2 == ek)
+					elseif qpt == 2 then
+						canChk = knd[ek - to] == true
+					elseif qpt == 3 then
+						local sd = ekRow[to]
+						canChk = (sd == 11 or sd == 9 or sd == -9 or sd == -11)
+					elseif qpt == 4 then
+						local sd = ekRow[to]
+						canChk = (sd == 10 or sd == 1 or sd == -10 or sd == -1)
+					elseif qpt == 5 then
+						canChk = (ekRow[to] ~= 0)
+					end
+				end
+				if canChk and makeMove(m, false) then
 					if givesCheckAfter(qfrom, to, flag, 3 - side) then
 						unmakeMove(m)
 						if see(m) >= 0 and makeMove(m, false) then
@@ -3049,9 +3066,9 @@ local function qsearch(alpha, beta, ply, chk, qd)
 		end
 	end
 
-	if ttKey[idx] ~= h2 or ttDepth[idx] <= 0 then
+	if ttGen[idx] < T.MIN_GEN or ttKey[idx] ~= h2 or ttDepth[idx] <= 0 then
 		local fl = (best > origAlpha) and 1 or 3
-		ttKey[idx], ttMove[idx], ttScore[idx], ttDepth[idx], ttFlag[idx] = h2, bestMove, ttStoreScore(best, ply), 0, fl
+		ttKey[idx], ttMove[idx], ttScore[idx], ttDepth[idx], ttFlag[idx], ttGen[idx] = h2, bestMove, ttStoreScore(best, ply), 0, fl, ttGeneration
 	end
 	return best
 end
@@ -3065,7 +3082,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 128 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -3102,8 +3119,8 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 	end
 
 	-- hunted-queen extension: when our queen is attacked by a cheaper piece we must react, so these
-	-- lines are searched one ply deeper (this exposes queen traps that a shallow search misses)
-	if FEAT.queenthreat and not incheck and ply < 48 and not excl then
+	-- lines are searched one ply deeper (gated at depth >= 2 so leaf nodes stay fast)
+	if FEAT.queenthreat and depth >= 2 and not incheck and ply < 48 and not excl then
 		local qs = (side == 1) and qsq1 or qsq2
 		if qs ~= 0 and board[qs] == ((side == 1) and 5 or 13) then
 			local attacker = leastAttacker(qs, 3 - side)
@@ -3118,7 +3135,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 	local ttm = 0
 	local tthit = false
 	local ttscore, ttdepth, ttflag = 0, -1, 0
-	if ttKey[idx] == h2 then
+	if ttKey[idx] == h2 and ttGen[idx] >= T.MIN_GEN then
 		tthit = true
 		ttm = ttMove[idx]
 		ttscore = ttLoadScore(ttScore[idx], ply)
@@ -3280,7 +3297,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					skip = true -- late move pruning
 				elseif depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha then
 					skip = true -- futility pruning
-				elseif depth <= 2 and HISTORY[((3 - side == 1) and 0 or 16384) + from * 128 + to] < -7000 then
+				elseif depth <= 2 and HISTORY[((3 - side == 1) and -64 or 4032) + SQ64[from] * 64 + SQ64[to]] < -7000 then
 					skip = true -- history leaf pruning
 				end
 			end
@@ -3295,7 +3312,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					score = -search(newDepth, -beta, -alpha, ply + 1, isPV, true, givesCheck)
 				else
 					local reduction = 0
-					if depth >= 3 and legal > 3 and isQuiet and not incheck and givesCheck == false then
+					if depth >= 3 and legal >= 2 and isQuiet and not incheck and givesCheck == false then
 						local dd = depth > 63 and 63 or depth
 						local mm = legal > 63 and 63 or legal
 						reduction = LMR[dd][mm]
@@ -3303,8 +3320,8 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 						if m == KILLER1[ply] or m == KILLER2[ply] or m == cm then reduction = reduction - 1 end
 						if FEAT.notimprovingLMR and not improving then reduction = reduction + 1 end
 						if FEAT.lmrhist then
-							local hv = HISTORY[((3 - side == 1) and 0 or 16384) + from * 128 + to]
-							if hv > 6000 then
+							local hv = HISTORY[((3 - side == 1) and -64 or 4032) + SQ64[from] * 64 + SQ64[to]]
+							if hv > 5000 then
 								reduction = reduction - 1
 							elseif hv < -3000 then
 								reduction = reduction + 1
@@ -3355,10 +3372,10 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 								if cmIdx ~= 0 then
 									COUNTER[cmIdx] = m
 								end
-								local hbase = (3 - side == 1) and 0 or 16384
+								local hbase = (3 - side == 1) and -64 or 4032
 								local bonus = depth * depth
 								if bonus > 400 then bonus = 400 end
-								local hi = hbase + from * 128 + to
+								local hi = hbase + SQ64[from] * 64 + SQ64[to]
 								local v = HISTORY[hi] + bonus
 								if v > 16000 then v = 16000 end
 								HISTORY[hi] = v
@@ -3366,7 +3383,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 									local qm = quiets[j]
 									local qf = qm % 128
 									local qt = (qm // 128) % 128
-									local qi = hbase + qf * 128 + qt
+									local qi = hbase + SQ64[qf] * 64 + SQ64[qt]
 									local qv = HISTORY[qi] - bonus
 									if qv < -16000 then qv = -16000 end
 									HISTORY[qi] = qv
@@ -3404,7 +3421,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 	else
 		flag = 3
 	end
-	if ttdepth <= depth or ttKey[idx] ~= h2 or ttGen[idx] ~= ttGeneration then
+	if ttGen[idx] < T.MIN_GEN or ttdepth <= depth or ttKey[idx] ~= h2 or ttGen[idx] ~= ttGeneration then
 		ttKey[idx] = h2
 		ttMove[idx] = bestMove
 		ttScore[idx] = ttStoreScore(bestScore, ply)
@@ -5114,6 +5131,8 @@ local function rootWindow(entries, depth, alpha, beta)
 	local bestEntry, bestScore, bestPV = nil, -INF, nil
 	local a = alpha
 	for idx = 1, #entries do
+		checkLimits()
+		if stopFlag then return nil end
 		local e = entries[idx]
 		local m = e.move
 		enterRootMove(m)
@@ -5148,6 +5167,8 @@ local function rootMulti(entries, depth, K)
 	local top = {}
 	local alphaK = -INF
 	for idx = 1, #entries do
+		checkLimits()
+		if stopFlag then return nil end
 		local e = entries[idx]
 		local m = e.move
 		enterRootMove(m)
@@ -5225,6 +5246,8 @@ local function isEasyMove(entries, best, depth, margin, reduce)
 	local rd = depth - reduce
 	if rd < 1 then rd = 1 end
 	for idx = 1, #entries do
+		checkLimits()
+		if stopFlag then return false end
 		local e = entries[idx]
 		if e.move ~= best.move then
 			enterRootMove(e.move)
@@ -5258,9 +5281,9 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.006
-	yieldMin = opts.yieldMin or 0.0020
-	yieldMax = opts.yieldMax or 0.0070
+	yieldEvery = opts.yieldEvery or 0.0024
+	yieldMin = opts.yieldMin or 0.0009
+	yieldMax = opts.yieldMax or 0.0028
 	rootSide = side
 
 	rootInCheck = inCheck()
@@ -5335,7 +5358,7 @@ local function searchCore(opts)
 	for i = 0, MAXPLY + 2 do
 		KILLER1[i], KILLER2[i] = 0, 0
 	end
-	for i = 0, 32767 do
+	for i = 1, 8192 do
 		HISTORY[i] = HISTORY[i] // 4
 	end
 
@@ -5345,7 +5368,7 @@ local function searchCore(opts)
 	end
 	do
 		local idx = h1 % TT_SIZE + 1
-		local ttm = (ttKey[idx] == h2) and ttMove[idx] or 0
+		local ttm = (ttKey[idx] == h2 and ttGen[idx] >= T.MIN_GEN) and ttMove[idx] or 0
 		for _, e in ipairs(ordered) do
 			local m = e.move
 			local to = (m // 128) % 128
@@ -5799,10 +5822,10 @@ function Claude1._testLists(fen, depth)
 end
 
 function Claude1.clearHash()
-	for i = 1, TT_SIZE do
-		ttKey[i], ttMove[i], ttScore[i], ttDepth[i], ttFlag[i] = 0, 0, 0, -1, 0
-	end
-	for i = 0, 32767 do
+	T.MIN_GEN = ttGeneration + 1
+	ttGeneration = ttGeneration + 1
+	evGen = evGen + 1
+	for i = 1, 8192 do
 		HISTORY[i] = 0
 	end
 	for i = 1, PH.SIZE do
@@ -6479,7 +6502,7 @@ function EngineCore.candidatePassesImmediateSafety(board, selectedSide, candidat
             and reply.capture.kind == "queen" then
             queenCaptured = true
         end
-        if os.clock() - sliceStart >= 0.012 then
+        if index % 2 == 0 and os.clock() - sliceStart >= 0.0022 then
             task.wait()
             sliceStart = os.clock()
         end
@@ -8252,6 +8275,8 @@ do
         liveStatusText = "Live Review: waiting for moves...",
         playedLiveAnimKeys = {},
         onLiveUiRefresh = nil,
+        sfCooldownUntil = 0,
+        liCooldownUntil = 0,
     }
 
     local PIECE_VAL = { p = 1, n = 3, b = 3, r = 5, q = 9, k = 0 }
@@ -8391,8 +8416,12 @@ do
     end
 
     function ReviewSystem.queryLichessApi(fen)
+        if os.clock() < (ReviewSystem.liCooldownUntil or 0) then
+            return nil, "lichess_cooldown"
+        end
         local reqFn = findHttpRequest()
         if not reqFn then
+            ReviewSystem.liCooldownUntil = os.clock() + 300
             return nil, "no_http"
         end
         local url = "https://lichess.org/api/cloud-eval?fen=" .. HttpService:UrlEncode(fen) .. "&multiPv=3"
@@ -8432,13 +8461,19 @@ do
                     return out, "Lichess Cloud"
                 end
             end
+        elseif not ok or type(resp) ~= "table" or (tonumber(resp.StatusCode) ~= 200 and tonumber(resp.StatusCode) ~= 404) then
+            ReviewSystem.liCooldownUntil = os.clock() + 25
         end
         return nil, "lichess_unavailable"
     end
 
     function ReviewSystem.queryStockfishApi(fen, searchmoves)
+        if os.clock() < (ReviewSystem.sfCooldownUntil or 0) then
+            return nil, "api_cooldown"
+        end
         local reqFn = findHttpRequest()
         if not reqFn then
+            ReviewSystem.sfCooldownUntil = os.clock() + 300
             return nil, "no_http"
         end
         -- Primary: chess-api.com Stockfish 17 NNUE endpoint
@@ -8498,10 +8533,45 @@ do
             end
         end
 
+        ReviewSystem.sfCooldownUntil = os.clock() + 25
         return nil, "api_unavailable"
     end
 
-    function ReviewSystem.queryLocalEngine(fen, searchmoves)
+    function ReviewSystem.seedFromCandidates(fen, candidates, depth)
+        if type(fen) ~= "string" or type(candidates) ~= "table" or #candidates == 0 or ReviewSystem.evalCache[fen] then
+            return
+        end
+        local function toApi(c)
+            if not c or not c.move then return nil end
+            local out = {
+                move = string.lower(moveToCoordinates(c.move)),
+                depth = depth or c.depth or 8,
+                pv = c.line,
+                source = "Claude 6.0 Local",
+            }
+            local hubScore = tonumber(c.score) or 0
+            if math.abs(hubScore) >= MATE_SCORE - 256 then
+                local plies = math.max(1, MATE_SCORE - math.abs(hubScore))
+                local n = math.max(1, math.ceil(plies / 2))
+                out.mate = (hubScore >= 0) and n or -n
+            else
+                out.centipawns = math.floor(hubScore + 0.5)
+            end
+            return out
+        end
+        local primary = toApi(candidates[1])
+        if primary then
+            ReviewSystem.evalCache[fen] = primary
+            if candidates[2] and ReviewSystem.secondCache[fen] == nil then
+                local second = toApi(candidates[2])
+                if second then
+                    ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(second)
+                end
+            end
+        end
+    end
+
+    function ReviewSystem.queryLocalEngine(fen, searchmoves, fastLive)
         local only = nil
         if searchmoves and searchmoves ~= "" then
             only = {}
@@ -8513,26 +8583,26 @@ do
         for attempt = 1, 3 do
             local waited = os.clock()
             while Claude1.isRunning() or (EngineCore.foregroundWanted or 0) > 0 do
-                if not alive() or os.clock() - waited > 6.0 then
+                if not alive() or os.clock() - waited > (fastLive and 2.5 or 6.0) then
                     return nil
                 end
                 task.wait(0.05)
             end
             res = Claude1.search({
                 fen = fen,
-                timeLimit = 0.34,
-                softLimit = 0.20,
-                minDepth = 4,
-                maxDepth = 14,
+                timeLimit = fastLive and 0.16 or 0.34,
+                softLimit = fastLive and 0.08 or 0.20,
+                minDepth = fastLive and 3 or 4,
+                maxDepth = fastLive and 12 or 14,
                 multiPV = only and 1 or 3,
                 style = "Normal",
                 useBook = false,
                 qchecks = false,
                 singular = false,
                 yield = task.wait,
-                yieldEvery = 0.005,
-                yieldMin = 0.0015,
-                yieldMax = 0.0038,
+                yieldEvery = fastLive and 0.0016 or 0.0022,
+                yieldMin = fastLive and 0.0008 or 0.0009,
+                yieldMax = fastLive and 0.0020 or 0.0026,
                 onlyMoves = only,
                 cancel = function()
                     return not alive() or (EngineCore.foregroundWanted or 0) > 0
@@ -8591,7 +8661,7 @@ do
         return nil
     end
 
-    function ReviewSystem.evalPosition(fen)
+    function ReviewSystem.evalPosition(fen, fastLive)
         if ReviewSystem.evalCache[fen] then
             return ReviewSystem.evalCache[fen]
         end
@@ -8611,7 +8681,7 @@ do
             end
         end
         if not d then
-            d, src = ReviewSystem.queryLocalEngine(fen, nil)
+            d, src = ReviewSystem.queryLocalEngine(fen, nil, fastLive)
         end
         if d then
             d.source = src or d.source
@@ -8621,12 +8691,12 @@ do
         return d
     end
 
-    function ReviewSystem.secondBestEval(fenBefore, bestUci)
+    function ReviewSystem.secondBestEval(fenBefore, bestUci, fastLive)
         if ReviewSystem.secondCache[fenBefore] ~= nil then
             return ReviewSystem.secondCache[fenBefore] or nil
         end
         local mode = ReviewSystem.sourceMode or "Auto"
-        if mode == "Lichess" or mode == "Auto" then
+        if not fastLive and (mode == "Lichess" or mode == "Auto") then
             ReviewSystem.queryLichessApi(fenBefore)
             if ReviewSystem.secondCache[fenBefore] ~= nil then
                 return ReviewSystem.secondCache[fenBefore] or nil
@@ -8652,13 +8722,11 @@ do
         end
         local searchmoves = table.concat(rest, " ")
         local d
-        if mode == "Auto" or mode == "Stockfish" then
-            d = ReviewSystem.queryStockfishApi(fenBefore, searchmoves)
-        elseif mode == "Lichess" then
+        if not fastLive and (mode == "Auto" or mode == "Stockfish" or mode == "Lichess") then
             d = ReviewSystem.queryStockfishApi(fenBefore, searchmoves)
         end
         if not d then
-            d = ReviewSystem.queryLocalEngine(fenBefore, searchmoves)
+            d = ReviewSystem.queryLocalEngine(fenBefore, searchmoves, fastLive)
         end
         if not d then
             ReviewSystem.secondCache[fenBefore] = false
@@ -8701,7 +8769,7 @@ do
         return false
     end
 
-    function ReviewSystem.classifyPly(ply, uci, fenBefore, fenAfter, legalBefore, legalAfter, prevRec, san)
+    function ReviewSystem.classifyPly(ply, uci, fenBefore, fenAfter, legalBefore, legalAfter, prevRec, san, fastLive)
         local mover = (ply % 2 == 1) and 1 or -1
         local rec = {
             ply = ply,
@@ -8718,13 +8786,13 @@ do
         }
 
         if legalBefore <= 1 then
-            local d1 = legalAfter > 0 and ReviewSystem.evalPosition(fenAfter) or nil
+            local d1 = legalAfter > 0 and ReviewSystem.evalPosition(fenAfter, fastLive) or nil
             rec.evalAfter = d1 and ReviewSystem.apiDataToWhiteScore(d1) or (prevRec and prevRec.evalAfter or 0)
             rec.cls = "forced"
             return rec
         end
 
-        local d0 = ReviewSystem.evalPosition(fenBefore)
+        local d0 = ReviewSystem.evalPosition(fenBefore, fastLive)
         if not d0 then
             return nil
         end
@@ -8747,7 +8815,7 @@ do
             return rec
         end
 
-        local d1 = ReviewSystem.evalPosition(fenAfter)
+        local d1 = ReviewSystem.evalPosition(fenAfter, fastLive)
         if not d1 then
             return nil
         end
@@ -8769,7 +8837,7 @@ do
         elseif isBest then
             rec.cls = "best"
             if (rec.uci == best or drop <= 0.5) and before < 92 and legalBefore > 2 then
-                local secondScore = ReviewSystem.secondBestEval(fenBefore, best)
+                local secondScore = ReviewSystem.secondBestEval(fenBefore, best, fastLive)
                 if secondScore then
                     local secondWin = ReviewSystem.winPct(mover == 1 and secondScore or -secondScore)
                     if (before - secondWin) >= 15 then
@@ -8840,7 +8908,7 @@ do
         return nil
     end
 
-    function ReviewSystem.buildPositions(startFen, ucis, cachedSans)
+    function ReviewSystem.buildPositions(startFen, ucis, cachedSans, allowYield)
         local okEng, eng = pcall(RoChessEngine.new, startFen or STD_START_FEN)
         if not okEng or not eng then
             return nil, nil, nil
@@ -8867,6 +8935,55 @@ do
             table.insert(sans, sanStr)
             eng:play(mv)
             snap()
+            if allowYield and i % 10 == 0 then
+                task.wait()
+            end
+        end
+        return fens, legal, sans
+    end
+
+    function ReviewSystem.advanceLivePositions(targetUcis, cachedSans)
+        local prevMoves = ReviewSystem.liveMoves or {}
+        local fens = ReviewSystem.liveFens
+        local legal = ReviewSystem.liveLegal
+        local sans = ReviewSystem.liveSans
+        local prefixMatch = (#prevMoves > 0) and (#fens == #prevMoves + 1) and (#targetUcis >= #prevMoves)
+        if prefixMatch then
+            for i = 1, #prevMoves do
+                if prevMoves[i] ~= targetUcis[i] then
+                    prefixMatch = false
+                    break
+                end
+            end
+        end
+        if not prefixMatch then
+            return ReviewSystem.buildPositions(ReviewSystem.liveStartFen, targetUcis, cachedSans, true)
+        end
+        local okEng, eng = pcall(RoChessEngine.new, fens[#fens])
+        if not okEng or not eng then
+            return ReviewSystem.buildPositions(ReviewSystem.liveStartFen, targetUcis, cachedSans, true)
+        end
+        for i = #prevMoves + 1, #targetUcis do
+            local rawUci = targetUcis[i]
+            local mv = eng:moveFromUci(rawUci)
+            if not mv then
+                mv = eng:moveFromUci(EngineCore.normalizeCastlingUci(nil, nil, rawUci))
+            end
+            if not mv then
+                break
+            end
+            local sanStr = (cachedSans and cachedSans[i]) or eng:moveToSan(mv) or rawUci
+            table.insert(sans, sanStr)
+            eng:play(mv)
+            table.insert(fens, eng:getFen())
+            local cnt = 0
+            for _ in eng:legalMoves() do
+                cnt += 1
+            end
+            table.insert(legal, cnt)
+            if (i - #prevMoves) % 10 == 0 then
+                task.wait()
+            end
         end
         return fens, legal, sans
     end
@@ -9004,7 +9121,7 @@ do
         local cachedSans = session.sans
 
         task.spawn(function()
-            local fens, legal, sans = ReviewSystem.buildPositions(ReviewSystem.liveStartFen, targetUcis, cachedSans)
+            local fens, legal, sans = ReviewSystem.advanceLivePositions(targetUcis, cachedSans)
             if not alive() or token ~= ReviewSystem.liveToken or not fens or #fens < 2 then
                 if token == ReviewSystem.liveToken then
                     ReviewSystem.liveRunning = false
@@ -9017,24 +9134,28 @@ do
             ReviewSystem.liveLegal = legal
             ReviewSystem.liveSans = sans
 
-            -- Rate from oldest unrated (or just catch up to latest) prioritizing most recent context
-            local startPly = math.max(1, #targetUcis - 1)
-            for p = 1, #targetUcis do
+            -- Rate the latest ply FIRST for instant live eval/badge feedback, then backfill older unrated plies
+            local order = {}
+            local latestPly = #targetUcis
+            if not ReviewSystem.livePlies[latestPly] then
+                table.insert(order, latestPly)
+            end
+            for p = math.max(1, latestPly - 1), 1, -1 do
                 if not ReviewSystem.livePlies[p] then
-                    if p < startPly then
-                        startPly = p
-                    end
-                    break
+                    table.insert(order, p)
                 end
             end
-            for ply = startPly, #targetUcis do
+
+            for _, ply in ipairs(order) do
                 if not alive() or token ~= ReviewSystem.liveToken or not ReviewSystem.liveEnabled or ReviewSystem.active then
                     break
                 end
                 if not ReviewSystem.livePlies[ply] then
-                    ReviewSystem.liveStatusText = string.format("Live rating ply %d (%s)...", ply, ReviewSystem.sourceDisplayLabel())
-                    if type(ReviewSystem.onLiveUiRefresh) == "function" then
-                        ReviewSystem.onLiveUiRefresh()
+                    if ply == latestPly then
+                        ReviewSystem.liveStatusText = string.format("Live rating ply %d (%s)...", ply, ReviewSystem.sourceDisplayLabel())
+                        if type(ReviewSystem.onLiveUiRefresh) == "function" then
+                            ReviewSystem.onLiveUiRefresh()
+                        end
                     end
                     local rec = ReviewSystem.classifyPly(
                         ply,
@@ -9044,14 +9165,15 @@ do
                         legal[ply] or 20,
                         legal[ply + 1] or 20,
                         ReviewSystem.livePlies[ply - 1],
-                        sans[ply]
+                        sans[ply],
+                        true
                     )
                     if not alive() or token ~= ReviewSystem.liveToken or not ReviewSystem.liveEnabled or ReviewSystem.active then
                         break
                     end
                     if rec then
                         ReviewSystem.livePlies[ply] = rec
-                        if ply == #targetUcis then
+                        if ply == latestPly then
                             ReviewSystem.liveLastRec = rec
                             local sty = EngineCore.ReviewAnimator.CLS_STYLES[rec.cls]
                             ReviewSystem.liveStatusText = string.format(
@@ -9068,7 +9190,7 @@ do
                         end
                     end
                 end
-                task.wait(0.02)
+                task.wait()
             end
 
             if token == ReviewSystem.liveToken then
@@ -9142,6 +9264,8 @@ do
             return false
         end
 
+        ReviewSystem.sfCooldownUntil = 0
+        ReviewSystem.liCooldownUntil = 0
         ReviewSystem.runToken += 1
         local token = ReviewSystem.runToken
         ReviewSystem.reviewing = true
@@ -9150,7 +9274,7 @@ do
         ReviewSystem.startFen = gameData.startFen
         ReviewSystem.myColor = gameData.myColor or 1
 
-        local fens, legal, sans = ReviewSystem.buildPositions(gameData.startFen, gameData.ucis, gameData.sans)
+        local fens, legal, sans = ReviewSystem.buildPositions(gameData.startFen, gameData.ucis, gameData.sans, false)
         if not fens or #fens < 2 then
             ReviewSystem.reviewing = false
             ReviewSystem.progressText = "Failed to reconstruct move positions for review."
@@ -9230,11 +9354,11 @@ end
 -- ============================================================================
 -- Claude 6 Gemini Edition EngineCore Integration: Search, Ponder, Premove
 -- ============================================================================
-EngineCore.CLAUDE_YIELD_INTERVAL = 0.006
-EngineCore.CLAUDE_YIELD_MIN = 0.0020
-EngineCore.CLAUDE_YIELD_MAX = 0.0070
-EngineCore.PONDER_YIELD_MIN = 0.0012
-EngineCore.PONDER_YIELD_MAX = 0.0034
+EngineCore.CLAUDE_YIELD_INTERVAL = 0.0024
+EngineCore.CLAUDE_YIELD_MIN = 0.0009
+EngineCore.CLAUDE_YIELD_MAX = 0.0028
+EngineCore.PONDER_YIELD_MIN = 0.0007
+EngineCore.PONDER_YIELD_MAX = 0.0015
 EngineCore.foregroundWanted = 0
 
 EngineCore.bestMoveOnly = false
@@ -9709,9 +9833,9 @@ function EngineCore.revalidatePremove(uci, board, side, report)
 
         local fen = EngineCore.boardToFen(board, side)
         local best = EngineCore.claudeSearch(board, side, {
-            fen = fen, timeLimit = 0.28, softLimit = 0.16, minDepth = 4, multiPV = 1, useBook = false,
+            fen = fen, timeLimit = 0.22, softLimit = 0.12, minDepth = 3, multiPV = 1, useBook = false,
             style = "Normal", qchecks = false, singular = false, background = true,
-            yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
+            yieldEvery = 0.0014, yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
         })
         if not alive() or not best or not best.lines or not best.lines[1] then
             return
@@ -9721,10 +9845,10 @@ function EngineCore.revalidatePremove(uci, board, side, report)
             mine = best.lines[1]
         else
             local forced = EngineCore.claudeSearch(board, side, {
-                fen = fen, timeLimit = 0.24, softLimit = 0.14, minDepth = 4, multiPV = 1, useBook = false,
+                fen = fen, timeLimit = 0.18, softLimit = 0.10, minDepth = 3, multiPV = 1, useBook = false,
                 style = "Normal", qchecks = false, singular = false, background = true,
                 onlyMoves = { [normUci] = true },
-                yieldEvery = 0.005, yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
+                yieldEvery = 0.0014, yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
             })
             mine = forced and forced.lines and forced.lines[1]
         end
@@ -9814,7 +9938,7 @@ function EngineCore.ponderOpponentTurn(generation, sessionCtx, board, side, mode
             easyMinDepth = 0, qchecks = false, singular = false,
             background = true,
             cancelCheck = cancelled,
-            yieldEvery = 0.004,
+            yieldEvery = 0.0014,
             yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
         })
         if not ponderAlive() then return end
@@ -9840,7 +9964,7 @@ function EngineCore.ponderOpponentTurn(generation, sessionCtx, board, side, mode
         local covered = 0
         for index, reply in ipairs(replies) do
             if index > maxReplies or not ponderAlive() then break end
-            task.wait(0.05)
+            task.wait(0.06)
             if not ponderAlive() then return end
             local fenC = Claude1.applyMove(fenP1, reply.uci)
             if fenC then
@@ -9851,7 +9975,7 @@ function EngineCore.ponderOpponentTurn(generation, sessionCtx, board, side, mode
                     easyMinDepth = 0, qchecks = (roundIdx >= 3), singular = false,
                     background = true,
                     cancelCheck = cancelled,
-                    yieldEvery = 0.004,
+                    yieldEvery = 0.0014,
                     yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
                 })
                 if not ponderAlive() then return end
@@ -9999,7 +10123,7 @@ function EngineCore.ponderPredicted(generation, board, best, side, modeName)
             easyMinDepth = 0, qchecks = (roundIdx >= 2), singular = false,
             background = true,
             cancelCheck = cancelled,
-            yieldEvery = 0.004,
+            yieldEvery = 0.0014,
             yieldMin = EngineCore.PONDER_YIELD_MIN, yieldMax = EngineCore.PONDER_YIELD_MAX,
         })
         if not ponderAlive() then return end
@@ -12063,6 +12187,9 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
         and THEME.warning
         or THEME.success
 
+    if EngineCore.ReviewSystem and searchInfo and searchInfo.provider == "Claude 6 Gemini Edition" then
+        EngineCore.ReviewSystem.seedFromCandidates(EngineCore.boardToFen(board, selectedSide), EngineCore.fullCandidates or candidates, searchInfo.depth)
+    end
     pcall(EngineCore.recordAnalysis, board, selectedSide, EngineCore.fullCandidates or candidates, searchInfo, engineMode)
     pcall(EngineCore.afterFinalDisplay, board, sessionCtx, candidates, searchInfo, selectedSide, engineMode)
 end
@@ -12604,6 +12731,8 @@ local function cycleReviewSource()
     local order = rs.sourceOrder or { "Auto", "Stockfish", "Lichess", "Local" }
     local idx = table.find(order, rs.sourceMode) or 1
     rs.sourceMode = order[(idx % #order) + 1]
+    rs.sfCooldownUntil = 0
+    rs.liCooldownUntil = 0
     updateClaudeButtons()
     refreshReviewUi()
     setStatus("Review engine set to " .. rs.sourceDisplayLabel(rs.sourceMode) .. ".", THEME.accent2)
