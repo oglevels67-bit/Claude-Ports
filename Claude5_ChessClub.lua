@@ -107,7 +107,7 @@ BoardTracker.CHESS_CLUB_PLACE_ID = 139394516128799
 BoardTracker.chessClubKingCaptureCompatibility = false -- capturing a king is never a legal chess move
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 1.30, softLimit = 0.45, maxDepth = 30, minDepth = 5, easyMinDepth = 7, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
+    Instant = { timeLimit = 1.90, softLimit = 0.85, maxDepth = 30, minDepth = 6, easyMinDepth = 9, easyMargin = 165, easyReduce = 2, qchecks = false, singular = false },
     Blitz = { timeLimit = 4.40, softLimit = 1.50, maxDepth = 38, minDepth = 6, easyMinDepth = 9, easyMargin = 190, easyReduce = 1, qchecks = true, singular = true },
     Deep = { timeLimit = 13.50, softLimit = 4.80, maxDepth = 50, minDepth = 7, easyMinDepth = 11, easyMargin = 260, easyReduce = 1, qchecks = true, singular = true },
 }
@@ -4246,10 +4246,10 @@ local function checkLimits()
 	end
 	if yieldFn and now >= nextYield then
 		local waited = yieldFn()
-		-- stay well within a 60fps-friendly frame slice (~20-24% of a frame) so heavy UI/3D games never stutter
+		-- stay within a 60fps-friendly frame slice (~30% for foreground, capped lower by yieldMax for background)
 		if type(waited) == "number" and waited > 0 then
 			if waited > 0.025 then waited = 0.025 end
-			local slice = waited * 0.24
+			local slice = waited * 0.30
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
@@ -6886,9 +6886,9 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.0024
-	yieldMin = opts.yieldMin or 0.0009
-	yieldMax = opts.yieldMax or 0.0028
+	yieldEvery = opts.yieldEvery or 0.0048
+	yieldMin = opts.yieldMin or 0.0022
+	yieldMax = opts.yieldMax or 0.0055
 	rootSide = side
 
 	rootInCheck = inCheck()
@@ -7091,13 +7091,14 @@ local function searchCore(opts)
 		if depth >= minDepth then
 			local soft = softLimit
 			if stable >= 5 then
-				soft = soft * 0.55
+				soft = soft * 0.68
 			elseif stable >= 3 then
-				soft = soft * 0.75
+				soft = soft * 0.82
 			end
-			if scoreDrop >= 30 then soft = math.min(soft * 1.6, hardLimit * 0.8) end
-			if changed then soft = math.min(soft * 1.25, hardLimit * 0.8) end
-			if elapsed >= soft then
+			if scoreDrop >= 30 then soft = math.min(soft * 1.6, hardLimit * 0.85) end
+			if changed then soft = math.min(soft * 1.25, hardLimit * 0.85) end
+			local enoughWork = (bookMove ~= nil) or (#rootMoves <= 1) or nodes >= 16000 or elapsed >= hardLimit * 0.72
+			if enoughWork and elapsed >= soft then
 				result.stop = 'soft'
 				break
 			end
@@ -7107,7 +7108,7 @@ local function searchCore(opts)
 				ratio = iterTime / prevIterTime
 				if ratio < 1.5 then ratio = 1.5 elseif ratio > 3.2 then ratio = 3.2 end
 			end
-			if elapsed + iterTime * ratio > soft * 1.35 then
+			if enoughWork and elapsed + iterTime * ratio > soft * 1.35 then
 				result.stop = 'predict'
 				break
 			end
@@ -8649,9 +8650,9 @@ end
 -- Claude 6 Gemini Edition integration: engine glue, pondering, stable premove,
 -- gambit awareness, clock-aware time, input-mismatch recovery, and game recorder.
 -- ============================================================================
-EngineCore.CLAUDE_YIELD_INTERVAL = 0.0024
-EngineCore.CLAUDE_YIELD_MIN = 0.0009
-EngineCore.CLAUDE_YIELD_MAX = 0.0028
+EngineCore.CLAUDE_YIELD_INTERVAL = 0.0048
+EngineCore.CLAUDE_YIELD_MIN = 0.0022
+EngineCore.CLAUDE_YIELD_MAX = 0.0055
 EngineCore.PONDER_YIELD_MIN = 0.0007
 EngineCore.PONDER_YIELD_MAX = 0.0015
 EngineCore.foregroundWanted = 0
