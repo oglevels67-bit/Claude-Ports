@@ -518,6 +518,11 @@ main:FindFirstChild("Clocks")
 
 end
 
+function BoardTracker.is2DBoardVisible()
+    local nodes = BoardTracker.get2DBoardNodes()
+    return nodes ~= nil and BoardTracker.isGuiTreeVisible(nodes.board)
+end
+
 function BoardTracker.guiCenter(object) return object.AbsolutePosition +
 object.AbsoluteSize * 0.5 end
 
@@ -896,6 +901,13 @@ function BoardTracker.observeBoard(board, turnHint, identity)
         if turnHint then
             BoardTracker.confirmedTurn = turnHint
             BoardTracker.turnConfidence = 2
+            local hist0 = BoardTracker.history
+            if hist0 and #hist0.ucis == 0 and turnHint == "black" and type(hist0.startFen) == "string" and string.find(hist0.startFen, " w ", 1, true) then
+                hist0.startFen = BoardTracker.boardToFen(board, "black")
+                if hist0.fens then
+                    hist0.fens[1] = hist0.startFen
+                end
+            end
         end
         return nil
     end
@@ -915,6 +927,13 @@ function BoardTracker.observeBoard(board, turnHint, identity)
     if currentHash == BoardTracker.lastPieceHash then
         if turnHint then
             BoardTracker.confirmedTurn = turnHint
+            local hist0 = BoardTracker.history
+            if hist0 and #hist0.ucis == 0 and turnHint == "black" and type(hist0.startFen) == "string" and string.find(hist0.startFen, " w ", 1, true) then
+                hist0.startFen = BoardTracker.boardToFen(board, "black")
+                if hist0.fens then
+                    hist0.fens[1] = hist0.startFen
+                end
+            end
         end
         return nil
     end
@@ -1136,14 +1155,29 @@ function BoardTracker.findClockLabel(root, targetName)
     return nil
 end
 
-function BoardTracker.sampleClockTurn(tableData) local nodes =
-BoardTracker.get2DBoardNodes() local clockRoot = nodes and nodes.clocks
-or nil local whiteLabel = BoardTracker.findClockLabel(clockRoot,
-"WhiteTime") local blackLabel = BoardTracker.findClockLabel(clockRoot,
-"BlackTime")
+function BoardTracker.sampleClockTurn(tableData)
+    local is2D = BoardTracker.is2DBoardVisible()
+    local clockIdentity = is2D and "2DBoard" or (tableData and tableData.model or "3DNone")
+    if BoardTracker.lastClockIdentity ~= clockIdentity then
+        BoardTracker.lastClockIdentity = clockIdentity
+        BoardTracker.lastWhiteClock = nil
+        BoardTracker.lastBlackClock = nil
+        BoardTracker.turnCandidate = nil
+        BoardTracker.turnCandidateCount = 0
+        BoardTracker.confirmedTurn = nil
+        BoardTracker.turnConfidence = 0
+    end
+
+    local whiteLabel, blackLabel = nil, nil
+    if is2D then
+        local nodes = BoardTracker.get2DBoardNodes()
+        local clockRoot = nodes and nodes.clocks or nil
+        whiteLabel = BoardTracker.findClockLabel(clockRoot, "WhiteTime")
+        blackLabel = BoardTracker.findClockLabel(clockRoot, "BlackTime")
+    end
 
     if (not whiteLabel or not blackLabel) and tableData and tableData.model then
-        local workspaceClock = tableData.model:FindFirstChild("Clock")
+        local workspaceClock = tableData.model:FindFirstChild("Clock") or tableData.model
         whiteLabel = BoardTracker.findClockLabel(workspaceClock, "WhiteTime")
         blackLabel = BoardTracker.findClockLabel(workspaceClock, "BlackTime")
     end
@@ -1475,16 +1509,19 @@ math.huge local foundTablesetFolder = false
 end
 
 -- The raw search rebuilds every table's 64-square map, so memoise it briefly.
-local nearestTableMemo = { value = nil, at = 0 }
-local function findNearestChessTable()
+local nearestTableMemo = { value = nil, at = 0, pos = nil }
+local function findNearestChessTable(forceRefresh)
     local now = os.clock()
+    local refPos = getReferencePosition()
     local value = nearestTableMemo.value
-    if value and value.model and value.model.Parent and now - nearestTableMemo.at < 1.0 then
+    local moved = nearestTableMemo.pos and refPos and ((refPos - nearestTableMemo.pos).Magnitude > 6)
+    if not forceRefresh and not moved and value and value.model and value.model.Parent and now - nearestTableMemo.at < 0.35 then
         return value, nil
     end
     local found, problem = findNearestChessTableRaw()
     nearestTableMemo.value = found
     nearestTableMemo.at = now
+    nearestTableMemo.pos = refPos
     return found, problem
 end
 
@@ -1634,21 +1671,38 @@ maximumDistance = math.max(spacing * 0.72, 1) local occupied = {}
 
 end
 
-local function readBoard(tableData)   if
-PlayerGui:FindFirstChild("2DBoard") then BoardTracker.live2DSourceLocked
-= true local guiBoard, guiDiagnostics = BoardTracker.read2DBoard()
-guiDiagnostics = guiDiagnostics or { source = "2D GUI (locked)",
-mappedPieces = 0, valid = false, validationError = "The live 2D board is not ready yet.", } guiDiagnostics.source = "2D GUI (locked; no 3D fallback)" guiDiagnostics.sourceLocked = true return guiBoard,
-guiDiagnostics end
+local function readBoard(tableData)
+    if BoardTracker.is2DBoardVisible() then
+        BoardTracker.live2DSourceLocked = true
+        local guiBoard, guiDiagnostics = BoardTracker.read2DBoard()
+        guiDiagnostics = guiDiagnostics or {
+            source = "2D GUI (locked)",
+            mappedPieces = 0,
+            valid = false,
+            validationError = "The live 2D board is not ready yet.",
+        }
+        guiDiagnostics.source = "2D GUI (live)"
+        guiDiagnostics.sourceLocked = true
+        return guiBoard, guiDiagnostics
+    end
 
     BoardTracker.live2DSourceLocked = false
+    if not tableData then
+        return nil, {
+            source = "3D Workspace (no table)",
+            mappedPieces = 0,
+            valid = false,
+            sourceLocked = false,
+            validationError = "No nearby 3D chess table found.",
+        }
+    end
     local workspaceBoard, workspaceDiagnostics = readBoard3D(tableData)
     if workspaceDiagnostics then
+        workspaceDiagnostics.source = "3D Workspace (Nearest Table)"
         workspaceDiagnostics.sourceLocked = false
-        workspaceDiagnostics.fallbackReason = "The 2D board does not exist in PlayerGui."
+        workspaceDiagnostics.fallbackReason = "No active visible 2D board — tracking nearest 3D table."
     end
     return workspaceBoard, workspaceDiagnostics
-
 end
 
 function BoardTracker.readStableBoard(tableData, attempts, skipStabilize)
@@ -13597,7 +13651,8 @@ function MobileSupport.armSuggestionWatch()
     local suggestedBoard = candidate.move._nextBoard or applyMove(lastBoard, candidate.move)
     MobileSupport.suggestionExpectedHashes[boardHash(suggestedBoard, "white")] = true
 
-    for _, reply in ipairs(generateLegalMoves(suggestedBoard, opposite(selectedSide))) do
+    local moveSide = (candidate.move.piece and candidate.move.piece.color) or EngineCore.lastAnalysisSide or selectedSide
+    for _, reply in ipairs(generateLegalMoves(suggestedBoard, opposite(moveSide))) do
         local replyBoard = reply._nextBoard or applyMove(suggestedBoard, reply)
         MobileSupport.suggestionExpectedHashes[boardHash(replyBoard, "white")] = true
     end
@@ -13657,11 +13712,12 @@ local function formatScore(score)
     return "BLACK +" .. string.format("%.2f", math.abs(score) / 100)
 end
 
-local function scoreForSelectedSide(score)
-    return selectedSide == "white" and score or -score
+local function scoreForSelectedSide(score, sideOverride)
+    local activeSide = sideOverride or EngineCore.lastAnalysisSide or selectedSide
+    return activeSide == "white" and score or -score
 end
 
-local function candidateTag(candidate, bestCandidate)
+local function candidateTag(candidate, bestCandidate, sideOverride)
     if candidate and candidate.book then
         return "BOOK"
     end
@@ -13674,7 +13730,8 @@ local function candidateTag(candidate, bestCandidate)
     if not bestCandidate then
         return "CHOICE"
     end
-    local loss = selectedSide == "white"
+    local activeSide = sideOverride or EngineCore.lastAnalysisSide or selectedSide
+    local loss = activeSide == "white"
         and (bestCandidate.score - candidate.score)
         or (candidate.score - bestCandidate.score)
     if loss <= 20 then
@@ -13732,6 +13789,16 @@ function MobileSupport.updateHeaderPills()
 end
 
 local function updateSideButtons()
+    if EngineCore.spectateMode then
+        MobileSupport.sideButton.Text = "SIDE: BOTH"
+        MobileSupport.sideButton.BackgroundColor3 = THEME.accent2
+        MobileSupport.sideButton.TextColor3 = Color3.new(1, 1, 1)
+
+        MobileSupport.settingsSideButton.Text = "PLAYING COLOR: BOTH (SPECTATE)"
+        MobileSupport.settingsSideButton.BackgroundColor3 = THEME.accent2
+        MobileSupport.settingsSideButton.TextColor3 = Color3.new(1, 1, 1)
+        return
+    end
     local white = selectedSide == "white"
     MobileSupport.sideButton.Text = white and "SIDE: WHITE" or "SIDE: BLACK"
     MobileSupport.sideButton.BackgroundColor3 = white
@@ -14279,7 +14346,11 @@ function MobileSupport.detectSideFrom2DBoard()
         return nil, nil
     end
     if boardGui:IsA("LayerCollector") and not boardGui.Enabled then
-        return nil, boardGui
+        return nil, nil
+    end
+    local main = boardGui:FindFirstChild("Main")
+    if main and not BoardTracker.isGuiTreeVisible(main) then
+        return nil, nil
     end
 
     local a1 = find2DBoardSquare("a1") or boardGui:FindFirstChild("a1", true)
@@ -14316,7 +14387,8 @@ function MobileSupport.refreshDetectedSide(showStatus)
     MobileSupport.detectedSideBoardGui = boardGui
     MobileSupport.lastDetectedSide = detectedSide
 
-    local sideChanged = selectedSide ~= detectedSide
+    local sideChanged = (selectedSide ~= detectedSide) or (EngineCore.spectateMode == true)
+    EngineCore.spectateMode = false
     selectedSide = detectedSide
     updateSideButtons()
     lastAnalyzedSignature = nil
@@ -14336,11 +14408,12 @@ function MobileSupport.refreshDetectedSide(showStatus)
     return sideChanged
 end
 
-local function updateThreatPage(board)
-    local report = scanThreats(board, selectedSide)
+local function updateThreatPage(board, sideOverride)
+    local threatSide = sideOverride or (EngineCore.spectateMode and (BoardTracker.confirmedTurn or EngineCore.lastAnalysisSide)) or selectedSide
+    local report = scanThreats(board, threatSide)
     MobileSupport.checkStatusLabel.Text = report.inCheck
-        and string.upper(selectedSide) .. " KING IS IN CHECK"
-        or string.upper(selectedSide) .. " king is currently safe"
+        and string.upper(threatSide) .. " KING IS IN CHECK"
+        or string.upper(threatSide) .. " king is currently safe"
     MobileSupport.checkStatusLabel.TextColor3 = report.inCheck and THEME.danger or THEME.success
 
     MobileSupport.hangingText.Text = summarizeThreatList(report.hanging, "No hanging pieces detected.")
@@ -14410,6 +14483,11 @@ function EngineCore.refreshPremoveArrow()
 end
 
 local function displayCandidates(board, tableData, candidates, searchInfo)
+    local displaySide = (searchInfo and searchInfo.analysisSide)
+        or (candidates[1] and candidates[1].move and candidates[1].move.piece and candidates[1].move.piece.color)
+        or EngineCore.lastAnalysisSide
+        or selectedSide
+    EngineCore.lastAnalysisSide = displaySide
     lastBoard = board
     lastTableData = tableData
     lastCandidates = candidates
@@ -14420,13 +14498,13 @@ local function displayCandidates(board, tableData, candidates, searchInfo)
         if searchInfo.gambit then
             EngineCore.openingTag = {
                 text = string.upper(searchInfo.gambit.name),
-                uci = EngineCore.normalizeCastlingUci(board, selectedSide, searchInfo.gambit.uci),
+                uci = EngineCore.normalizeCastlingUci(board, displaySide, searchInfo.gambit.uci),
                 warm = true,
             }
         elseif searchInfo.opening and candidates[1] and candidates[1].move then
             EngineCore.openingTag = {
                 text = string.upper(searchInfo.opening),
-                uci = EngineCore.normalizeCastlingUci(board, selectedSide, moveToCoordinates(candidates[1].move)),
+                uci = EngineCore.normalizeCastlingUci(board, displaySide, moveToCoordinates(candidates[1].move)),
                 warm = false,
             }
         end
@@ -14459,8 +14537,8 @@ local function displayCandidates(board, tableData, candidates, searchInfo)
                 or ((searchInfo.depth or 0) > 0
                     and ("DEPTH " .. tostring(searchInfo.depth))
                     or "THINKING"))
-            or candidateTag(candidate, bestCandidate)
-        local selectedEvaluation = scoreForSelectedSide(candidate.score) / 100
+            or candidateTag(candidate, bestCandidate, displaySide)
+        local selectedEvaluation = scoreForSelectedSide(candidate.score, displaySide) / 100
         local evaluationPrefix = selectedEvaluation > 0 and "+" or ""
 
         MobileSupport.moveRows[index].Text = string.format(
@@ -14514,13 +14592,13 @@ local function displayCandidates(board, tableData, candidates, searchInfo)
         or THEME.success
 
     if EngineCore.ReviewSystem and searchInfo and searchInfo.provider == "Claude 6 Gemini Edition" then
-        EngineCore.ReviewSystem.seedFromCandidates(EngineCore.boardToFen(board, selectedSide), selectedSide, EngineCore.fullCandidates or candidates, searchInfo.depth)
+        EngineCore.ReviewSystem.seedFromCandidates(EngineCore.boardToFen(board, displaySide), displaySide, EngineCore.fullCandidates or candidates, searchInfo.depth)
     end
     if EngineCore.recordAnalysis then
-        pcall(EngineCore.recordAnalysis, board, selectedSide, EngineCore.fullCandidates or candidates, searchInfo, engineMode)
+        pcall(EngineCore.recordAnalysis, board, displaySide, EngineCore.fullCandidates or candidates, searchInfo, engineMode)
     end
     if EngineCore.afterFinalDisplay then
-        pcall(EngineCore.afterFinalDisplay, board, tableData, candidates, searchInfo, selectedSide, engineMode)
+        pcall(EngineCore.afterFinalDisplay, board, tableData, candidates, searchInfo, displaySide, engineMode)
     end
 end
 
@@ -14564,7 +14642,7 @@ local function runAnalysis(generation)
         end
     end
 
-    local tableData, tableError = findNearestChessTable()
+    local tableData, tableError = findNearestChessTable(true)
     if not tableData then
         setStatus(tableError or "No chess table was found.", THEME.danger)
         finishAnalysisButton(generation)
@@ -14591,7 +14669,7 @@ local function runAnalysis(generation)
     end
 
     if diagnostics.stable == false then
-        setStatus("Board is still moving — waiting for identical live 2D scans.", THEME.warning)
+        setStatus("Board is still moving — waiting for identical live scans.", THEME.warning)
         finishAnalysisButton(generation)
         return
     end
@@ -14599,6 +14677,7 @@ local function runAnalysis(generation)
     local clockTurn = BoardTracker.sampleClockTurn(tableData)
     BoardTracker.observeBoard(board, clockTurn, tableData.model)
 
+    local spectateActive = (EngineCore.spectateMode == true) or (not BoardTracker.live2DSourceLocked and not autoEnabled)
     local detectedTurn = BoardTracker.getSideToMove(nil)
     local whiteInCheck = isKingInCheck(board, "white")
     local blackInCheck = isKingInCheck(board, "black")
@@ -14628,7 +14707,7 @@ local function runAnalysis(generation)
         end
     end
 
-    if detectedTurn and detectedTurn ~= selectedSide and not chessClubCaptureAvailable then
+    if not spectateActive and detectedTurn and detectedTurn ~= selectedSide and not chessClubCaptureAvailable then
         setStatus(
             "Waiting for " .. string.upper(selectedSide)
                 .. " to move — the live position shows " .. string.upper(detectedTurn) .. " to move.",
@@ -14684,7 +14763,7 @@ local function runAnalysis(generation)
 
     MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
     if analysisMode ~= "Instant" or activeTab == "Threats" then
-        updateThreatPage(board)
+        updateThreatPage(board, analysisSide)
     end
 
     local positionChanged = not lastBoard or boardHash(lastBoard, analysisSide) ~= boardHash(board, analysisSide)
@@ -14725,6 +14804,7 @@ local function runAnalysis(generation)
             tacticalVerified = true,
             kingCaptureOverride = true,
             visualPositionKey = positionKey,
+            analysisSide = analysisSide,
         }
 
         lastAnalyzedSignature = positionKey .. "|CHESS_CLUB_KING_CAPTURE"
@@ -14762,7 +14842,7 @@ local function runAnalysis(generation)
         local nowClk = os.clock()
         if nowClk - lastProgressBoardCheck >= 0.16 then
             lastProgressBoardCheck = nowClk
-            local liveBoard, liveDiagnostics = BoardTracker.read2DBoard()
+            local liveBoard, liveDiagnostics = readBoard(tableData)
             if liveBoard and liveDiagnostics and liveDiagnostics.valid
                 and BoardTracker.pieceHash(liveBoard) ~= BoardTracker.pieceHash(board) then
                 EngineCore.abortActiveAnalysis(true)
@@ -14895,6 +14975,7 @@ local function runAnalysis(generation)
             end
             lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill .. "|book"
             searchInfo.visualPositionKey = positionKey
+            searchInfo.analysisSide = analysisSide
             searchInfo.thinking = false
             searchInfo.quick = false
             searchInfo.verificationDepth = 0
@@ -15031,7 +15112,7 @@ local function runAnalysis(generation)
     end
     filteredCandidates = safeCandidates
 
-    local publishBoard, publishDiagnostics = BoardTracker.read2DBoard()
+    local publishBoard, publishDiagnostics = readBoard(tableData)
     if publishBoard and publishDiagnostics and publishDiagnostics.valid
         and BoardTracker.pieceHash(publishBoard) ~= BoardTracker.pieceHash(board) then
         hideBoardEffects()
@@ -15043,15 +15124,19 @@ local function runAnalysis(generation)
     lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill
     searchInfo = searchInfo or {}
     searchInfo.visualPositionKey = positionKey
+    searchInfo.analysisSide = analysisSide
     searchInfo.thinking = false
     searchInfo.quick = false
     displayCandidates(board, tableData, filteredCandidates, searchInfo)
 
     if #filteredCandidates > 0 then
+        local boardTag = BoardTracker.live2DSourceLocked and "2D" or "3D"
         setStatus(
             string.format(
-                "Table #%d • %s • %d pieces • depth %d • %d nodes • %.2fs%s",
+                "Table #%d (%s • %s) • %s • %d pieces • depth %d • %d nodes • %.2fs%s",
                 tableData.index,
+                boardTag,
+                string.upper(analysisSide),
                 searchInfo.planned
                     and "Pre-planned"
                     or (searchInfo.provider or (searchInfo.cloud and "Cloud" or "Local")),
@@ -15099,7 +15184,14 @@ end
 
 local function toggleSelectedSide()
     EngineCore.abortActiveAnalysis(true)
-    selectedSide = selectedSide == "white" and "black" or "white"
+    if EngineCore.spectateMode then
+        EngineCore.spectateMode = false
+        selectedSide = "white"
+    elseif selectedSide == "white" then
+        selectedSide = "black"
+    else
+        EngineCore.spectateMode = true
+    end
     updateSideButtons()
     lastAnalyzedSignature = nil
     lastCandidates = {}
@@ -15110,7 +15202,11 @@ local function toggleSelectedSide()
     MobileSupport.bestMoveText.Text = "-- → --"
     MobileSupport.bestNotationText.Text = "--"
     MobileSupport.expectedReplyText.Text = "Expected reply: --"
-    setStatus("AI locked to " .. string.upper(selectedSide) .. " moves only.", THEME.success)
+    if EngineCore.spectateMode then
+        setStatus("Spectate mode ON — analyzing BOTH sides (White & Black) on nearest board.", THEME.accent2)
+    else
+        setStatus("AI locked to " .. string.upper(selectedSide) .. " moves only.", THEME.success)
+    end
 
     if EngineCore.DockedEvalBar then
         EngineCore.DockedEvalBar.syncGeometry()
@@ -15716,7 +15812,8 @@ task.spawn(function()
                     BoardTracker.observeBoard(board, clockTurn, tableData and tableData.model or nil)
 
                     if EngineCore.ReviewSystem then
-                        EngineCore.ReviewSystem.onLiveSessionTick(BoardTracker.getSessionData(selectedSide))
+                        local liveSide = EngineCore.spectateMode and (BoardTracker.confirmedTurn or selectedSide) or selectedSide
+                        EngineCore.ReviewSystem.onLiveSessionTick(BoardTracker.getSessionData(liveSide))
                     end
 
                     if aiObserve and tableData then
@@ -15734,19 +15831,20 @@ task.spawn(function()
                             MobileSupport.checkSuggestionBoardChange(board, tableData)
                         end
 
-                        if EngineCore.ponderEnabled
+                        if not EngineCore.spectateMode
+                            and EngineCore.ponderEnabled
                             and not analyzing
                             and BoardTracker.confirmedTurn
                             and BoardTracker.confirmedTurn ~= selectedSide then
                             EngineCore.onOpponentTurn(tableData, board, positionKey, selectedSide, engineMode)
                         elseif EngineCore.premove.move
-                            and (not BoardTracker.confirmedTurn or BoardTracker.confirmedTurn == selectedSide) then
+                            and (EngineCore.spectateMode or not BoardTracker.confirmedTurn or BoardTracker.confirmedTurn == selectedSide) then
                             EngineCore.clearPremove()
                         end
 
                         if autoEnabled
                             and not analyzing
-                            and (not BoardTracker.confirmedTurn or BoardTracker.confirmedTurn == selectedSide) then
+                            and (EngineCore.spectateMode or not BoardTracker.confirmedTurn or BoardTracker.confirmedTurn == selectedSide) then
                             local signature = positionKey
                                 .. "|" .. engineMode
                                 .. "|" .. EngineCore.enginePreference

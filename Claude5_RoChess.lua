@@ -11448,7 +11448,8 @@ function MobileSupport.armSuggestionWatch()
 
     local suggestedBoard = candidate.move._nextBoard or applyMove(lastBoard, candidate.move)
     MobileSupport.suggestionExpectedHashes[boardHash(suggestedBoard, "white")] = true
-    for _, reply in ipairs(generateLegalMoves(suggestedBoard, opposite(selectedSide))) do
+    local moveSide = (candidate.move.piece and candidate.move.piece.color) or EngineCore.lastAnalysisSide or selectedSide
+    for _, reply in ipairs(generateLegalMoves(suggestedBoard, opposite(moveSide))) do
         local replyBoard = reply._nextBoard or applyMove(suggestedBoard, reply)
         MobileSupport.suggestionExpectedHashes[boardHash(replyBoard, "white")] = true
     end
@@ -11491,11 +11492,12 @@ local function formatScore(score)
     return "BLACK +" .. string.format("%.2f", math.abs(score) / 100)
 end
 
-local function scoreForSelectedSide(score)
-    return selectedSide == "white" and score or -score
+local function scoreForSelectedSide(score, sideOverride)
+    local activeSide = sideOverride or EngineCore.lastAnalysisSide or selectedSide
+    return activeSide == "white" and score or -score
 end
 
-local function candidateTag(candidate, bestCandidate)
+local function candidateTag(candidate, bestCandidate, sideOverride)
     if candidate and candidate.book then
         return "BOOK"
     end
@@ -11508,7 +11510,8 @@ local function candidateTag(candidate, bestCandidate)
     if not bestCandidate then
         return "CHOICE"
     end
-    local loss = selectedSide == "white"
+    local activeSide = sideOverride or EngineCore.lastAnalysisSide or selectedSide
+    local loss = activeSide == "white"
         and (bestCandidate.score - candidate.score)
         or (candidate.score - bestCandidate.score)
     if loss <= 20 then
@@ -11561,6 +11564,16 @@ function MobileSupport.updateHeaderPills()
 end
 
 local function updateSideButtons()
+    if EngineCore.spectateMode then
+        MobileSupport.sideButton.Text = "SIDE: BOTH"
+        MobileSupport.sideButton.BackgroundColor3 = THEME.accent2
+        MobileSupport.sideButton.TextColor3 = Color3.new(1, 1, 1)
+
+        MobileSupport.settingsSideButton.Text = "PLAYING COLOR: BOTH (SPECTATE)"
+        MobileSupport.settingsSideButton.BackgroundColor3 = THEME.accent2
+        MobileSupport.settingsSideButton.TextColor3 = Color3.new(1, 1, 1)
+        return
+    end
     local white = selectedSide == "white"
     MobileSupport.sideButton.Text = white and "SIDE: WHITE" or "SIDE: BLACK"
     MobileSupport.sideButton.BackgroundColor3 = white and Color3.fromRGB(196, 200, 216) or Color3.fromRGB(44, 48, 62)
@@ -12057,11 +12070,12 @@ clearMoveRows = function()
     end
 end
 
-local function updateThreatPage(board)
-    local report = scanThreats(board, selectedSide)
+local function updateThreatPage(board, sideOverride)
+    local threatSide = sideOverride or EngineCore.lastAnalysisSide or selectedSide
+    local report = scanThreats(board, threatSide)
     MobileSupport.checkStatusLabel.Text = report.inCheck
-        and string.upper(selectedSide) .. " KING IS IN CHECK"
-        or string.upper(selectedSide) .. " king is currently safe"
+        and string.upper(threatSide) .. " KING IS IN CHECK"
+        or string.upper(threatSide) .. " king is currently safe"
     MobileSupport.checkStatusLabel.TextColor3 = report.inCheck and THEME.danger or THEME.success
 
     MobileSupport.hangingText.Text = summarizeThreatList(report.hanging, "No hanging pieces detected.")
@@ -12123,6 +12137,11 @@ function EngineCore.refreshPremoveArrow()
 end
 
 local function displayCandidates(board, sessionCtx, candidates, searchInfo)
+    local displaySide = (searchInfo and searchInfo.analysisSide)
+        or (candidates[1] and candidates[1].move and candidates[1].move.piece and candidates[1].move.piece.color)
+        or EngineCore.lastAnalysisSide
+        or selectedSide
+    EngineCore.lastAnalysisSide = displaySide
     lastBoard = board
     lastSessionCtx = sessionCtx
     lastCandidates = candidates
@@ -12131,9 +12150,9 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
     EngineCore.openingTag = nil
     if searchInfo and not searchInfo.thinking then
         if searchInfo.gambit then
-            EngineCore.openingTag = { text = string.upper(searchInfo.gambit.name), uci = EngineCore.normalizeCastlingUci(board, nil, searchInfo.gambit.uci), warm = true }
+            EngineCore.openingTag = { text = string.upper(searchInfo.gambit.name), uci = EngineCore.normalizeCastlingUci(board, displaySide, searchInfo.gambit.uci), warm = true }
         elseif searchInfo.opening and candidates[1] and candidates[1].move then
-            EngineCore.openingTag = { text = string.upper(searchInfo.opening), uci = EngineCore.normalizeCastlingUci(board, nil, moveToCoordinates(candidates[1].move)), warm = false }
+            EngineCore.openingTag = { text = string.upper(searchInfo.opening), uci = EngineCore.normalizeCastlingUci(board, displaySide, moveToCoordinates(candidates[1].move)), warm = false }
         end
     end
     if EngineCore.bestMoveOnly and #candidates > 1 then
@@ -12158,8 +12177,8 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
     for index, candidate in ipairs(candidates) do
         local tag = thinking
             and ((searchInfo.depth or 0) > 0 and ("DEPTH " .. tostring(searchInfo.depth)) or "THINKING")
-            or candidateTag(candidate, bestCandidate)
-        local selectedEvaluation = scoreForSelectedSide(candidate.score) / 100
+            or candidateTag(candidate, bestCandidate, displaySide)
+        local selectedEvaluation = scoreForSelectedSide(candidate.score, displaySide) / 100
         local evaluationPrefix = selectedEvaluation > 0 and "+" or ""
         MobileSupport.moveRows[index].Text = string.format(
             "  %d.  %s   %-7s   %-8s   %s%.2f",
@@ -12209,10 +12228,10 @@ local function displayCandidates(board, sessionCtx, candidates, searchInfo)
         or THEME.success
 
     if EngineCore.ReviewSystem and searchInfo and searchInfo.provider == "Claude 6 Gemini Edition" then
-        EngineCore.ReviewSystem.seedFromCandidates(EngineCore.boardToFen(board, selectedSide), EngineCore.fullCandidates or candidates, searchInfo.depth)
+        EngineCore.ReviewSystem.seedFromCandidates(EngineCore.boardToFen(board, displaySide), EngineCore.fullCandidates or candidates, searchInfo.depth)
     end
-    pcall(EngineCore.recordAnalysis, board, selectedSide, EngineCore.fullCandidates or candidates, searchInfo, engineMode)
-    pcall(EngineCore.afterFinalDisplay, board, sessionCtx, candidates, searchInfo, selectedSide, engineMode)
+    pcall(EngineCore.recordAnalysis, board, displaySide, EngineCore.fullCandidates or candidates, searchInfo, engineMode)
+    pcall(EngineCore.afterFinalDisplay, board, sessionCtx, candidates, searchInfo, displaySide, engineMode)
 end
 
 local function hasBothKings(board)
@@ -12273,8 +12292,9 @@ local function runAnalysis(generation)
     local startPly = snapshot.ply
     local sessionCtx = { sessionId = startSessionId, identity = snapshot.identity, ply = startPly }
     local detectedTurn = snapshot.turn
+    local spectateActive = (EngineCore.spectateMode == true) or (session.myColor == nil and not autoEnabled)
 
-    if detectedTurn ~= selectedSide then
+    if not spectateActive and detectedTurn ~= selectedSide then
         setStatus(
             "Waiting for " .. string.upper(selectedSide)
                 .. " to move — live game shows " .. string.upper(detectedTurn) .. " to move.",
@@ -12284,7 +12304,7 @@ local function runAnalysis(generation)
         return
     end
 
-    local analysisSide = selectedSide
+    local analysisSide = spectateActive and detectedTurn or selectedSide
     local analysisMode = engineMode
     local analysisPreference = EngineCore.enginePreference
 
@@ -12321,7 +12341,7 @@ local function runAnalysis(generation)
 
     MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(board, analysisSide)
     if analysisMode ~= "Instant" or activeTab == "Threats" then
-        updateThreatPage(board)
+        updateThreatPage(board, analysisSide)
     end
 
     local positionChanged = not lastBoard or boardHash(lastBoard, analysisSide) ~= boardHash(board, analysisSide)
@@ -12434,6 +12454,7 @@ local function runAnalysis(generation)
             end
             lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill .. "|book"
             searchInfo.visualPositionKey = positionKey
+            searchInfo.analysisSide = analysisSide
             searchInfo.thinking = false
             searchInfo.quick = false
             screenGui:SetAttribute("LastOpeningBook", searchInfo.openingName or "book")
@@ -12544,6 +12565,7 @@ local function runAnalysis(generation)
     lastAnalyzedSignature = positionKey .. "|" .. analysisMode .. "|" .. analysisPreference .. "|" .. EngineCore.eloSkill
     searchInfo = searchInfo or {}
     searchInfo.visualPositionKey = positionKey
+    searchInfo.analysisSide = analysisSide
     searchInfo.thinking = false
     searchInfo.quick = false
     displayCandidates(board, sessionCtx, filteredCandidates, searchInfo)
@@ -12551,8 +12573,9 @@ local function runAnalysis(generation)
     if #filteredCandidates > 0 then
         setStatus(
             string.format(
-                "RoChess ply %d • %s • depth %d • %d nodes • %.2fs%s",
+                "RoChess ply %d (%s) • %s • depth %d • %d nodes • %.2fs%s",
                 startPly,
+                string.upper(analysisSide),
                 searchInfo.planned and "Pre-planned" or (searchInfo.provider or "Claude 6 Gemini Edition"),
                 tonumber(searchInfo.depth) or 0,
                 tonumber(searchInfo.nodes) or 0,
@@ -12596,7 +12619,14 @@ end
 
 local function toggleSelectedSide()
     EngineCore.abortActiveAnalysis(true)
-    selectedSide = selectedSide == "white" and "black" or "white"
+    if EngineCore.spectateMode then
+        EngineCore.spectateMode = false
+        selectedSide = "white"
+    elseif selectedSide == "white" then
+        selectedSide = "black"
+    else
+        EngineCore.spectateMode = true
+    end
     updateSideButtons()
     lastAnalyzedSignature = nil
     lastCandidates = {}
@@ -12606,7 +12636,11 @@ local function toggleSelectedSide()
     MobileSupport.bestMoveText.Text = "-- → --"
     MobileSupport.bestNotationText.Text = "--"
     MobileSupport.expectedReplyText.Text = "Expected reply: --"
-    setStatus("AI locked to " .. string.upper(selectedSide) .. " moves.", THEME.success)
+    if EngineCore.spectateMode then
+        setStatus("Spectate mode ON — analyzing BOTH sides (White & Black).", THEME.accent2)
+    else
+        setStatus("AI locked to " .. string.upper(selectedSide) .. " moves.", THEME.success)
+    end
     if autoEnabled then
         startAnalysis()
     end
@@ -13200,19 +13234,32 @@ task.spawn(function()
                 Claude1.clearHash()
             end
 
-            if myColor and myColor ~= selectedSide then
-                selectedSide = myColor
+            if myColor then
+                EngineCore.spectateMode = false
+                if myColor ~= selectedSide then
+                    selectedSide = myColor
+                    updateSideButtons()
+                    clearMoveRows()
+                    MobileSupport.bestMoveText.Text = "-- → --"
+                    MobileSupport.bestNotationText.Text = "--"
+                    MobileSupport.expectedReplyText.Text = "Expected reply: --"
+                    setStatus("New RoChess match detected — playing as " .. string.upper(selectedSide) .. ".", THEME.success)
+                else
+                    updateSideButtons()
+                    setStatus("RoChess match active (" .. string.upper(selectedSide) .. ").", THEME.success)
+                end
+            else
+                EngineCore.spectateMode = true
                 updateSideButtons()
                 clearMoveRows()
                 MobileSupport.bestMoveText.Text = "-- → --"
                 MobileSupport.bestNotationText.Text = "--"
                 MobileSupport.expectedReplyText.Text = "Expected reply: --"
-                setStatus("New RoChess match detected — playing as " .. string.upper(selectedSide) .. ".", THEME.success)
-            else
-                setStatus("RoChess match active (" .. string.upper(selectedSide) .. ").", THEME.success)
+                setStatus("RoChess spectate session detected — analyzing BOTH sides.", THEME.accent2)
             end
         elseif myColor and myColor ~= MobileSupport.trackedMyColor then
             MobileSupport.trackedMyColor = myColor
+            EngineCore.spectateMode = false
             if myColor ~= selectedSide then
                 EngineCore.abortActiveAnalysis(true)
                 selectedSide = myColor
@@ -13222,6 +13269,8 @@ task.spawn(function()
                 clearMoveRows()
                 hideBoardEffects()
                 setStatus("Playing color auto-detected: " .. string.upper(selectedSide) .. ".", THEME.success)
+            else
+                updateSideButtons()
             end
         end
 
@@ -13255,7 +13304,7 @@ task.spawn(function()
 
                 local pendingPremove = EngineCore.premoveEnabled and EngineCore.premove.uci or nil
                 EngineCore.cancelPonder(true)
-                if pendingPremove and snapshot.turn == selectedSide then
+                if not EngineCore.spectateMode and pendingPremove and snapshot.turn == selectedSide then
                     EngineCore.revalidatePremove(pendingPremove, snapshot.board, selectedSide, function(text, color)
                         setStatus(text, color)
                     end)
@@ -13270,11 +13319,11 @@ task.spawn(function()
 
                 if previousPly ~= -1 then
                     MobileSupport.openingLabel.Text = "Opening: " .. detectOpening(snapshot.board, snapshot.turn)
-                    updateThreatPage(snapshot.board)
+                    updateThreatPage(snapshot.board, EngineCore.spectateMode and snapshot.turn or selectedSide)
                 end
 
                 -- Keep clocks updated and schedule ponder / auto-analysis below
-                if EngineCore.ponderEnabled and aiEnabled and snapshot.turn ~= selectedSide then
+                if not EngineCore.spectateMode and EngineCore.ponderEnabled and aiEnabled and snapshot.turn ~= selectedSide then
                     EngineCore.onOpponentTurn(sessionCtx, snapshot.board, positionKey, selectedSide, engineMode)
                 end
             else
@@ -13340,17 +13389,19 @@ task.spawn(function()
             local sessionCtx = { sessionId = sid, identity = MobileSupport.cachedSnapshot.identity, ply = ply }
             local positionKey = EngineCore.positionKey(sessionCtx, MobileSupport.cachedSnapshot.board, MobileSupport.cachedSnapshot.turn)
 
-            if EngineCore.ponderEnabled
+            if not EngineCore.spectateMode
+                and EngineCore.ponderEnabled
                 and not analyzing
                 and MobileSupport.cachedSnapshot.turn ~= selectedSide then
                 EngineCore.onOpponentTurn(sessionCtx, MobileSupport.cachedSnapshot.board, positionKey, selectedSide, engineMode)
-            elseif EngineCore.premove.move and MobileSupport.cachedSnapshot.turn == selectedSide then
+            elseif EngineCore.premove.move
+                and (EngineCore.spectateMode or MobileSupport.cachedSnapshot.turn == selectedSide) then
                 EngineCore.clearPremove()
             end
 
             if autoEnabled
                 and not analyzing
-                and MobileSupport.cachedSnapshot.turn == selectedSide then
+                and (EngineCore.spectateMode or MobileSupport.cachedSnapshot.turn == selectedSide) then
                 local signature = positionKey
                     .. "|" .. engineMode
                     .. "|" .. EngineCore.enginePreference
