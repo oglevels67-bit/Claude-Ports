@@ -132,26 +132,35 @@ app.post('/api/eval', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/search', (req: Request, res: Response) => {
-  const body = req.body as Record<string, unknown> | undefined;
-  if (!body || typeof body !== 'object') {
-    res.status(400).json({ ok: false, error: 'Request body must be a JSON object.' });
+function parseBoolean(raw: unknown, fallback: boolean): boolean {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+    if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+  }
+  return fallback;
+}
+
+function runSearchRequest(params: Record<string, unknown> | undefined, res: Response): void {
+  if (!params || typeof params !== 'object') {
+    res.status(400).json({ ok: false, error: 'Search parameters must be provided.' });
     return;
   }
-  const fen = validateFen(body.fen);
+  const fen = validateFen(params.fen);
   if (!fen) {
     res.status(400).json({ ok: false, error: 'Invalid or missing FEN string.' });
     return;
   }
 
-  const timeLimitMs = clampNumber(body.timeLimitMs, 380, 25, 8000);
-  const softLimitMs = clampNumber(body.softLimitMs, Math.round(timeLimitMs * 0.55), 15, timeLimitMs);
-  const maxDepth = Math.round(clampNumber(body.maxDepth, 24, 1, 30));
-  const minDepth = Math.round(clampNumber(body.minDepth, 4, 1, maxDepth));
-  const multiPV = Math.round(clampNumber(body.multiPV, 1, 1, 3));
-  const styleRaw = typeof body.style === 'string' ? body.style.trim() : 'Normal';
+  const timeLimitMs = clampNumber(params.timeLimitMs, 380, 25, 8000);
+  const softLimitMs = clampNumber(params.softLimitMs, Math.round(timeLimitMs * 0.55), 15, timeLimitMs);
+  const maxDepth = Math.round(clampNumber(params.maxDepth, 24, 1, 30));
+  const minDepth = Math.round(clampNumber(params.minDepth, 4, 1, maxDepth));
+  const multiPV = Math.round(clampNumber(params.multiPV, 1, 1, 3));
+  const styleRaw = typeof params.style === 'string' ? params.style.trim() : 'Normal';
   const style = STYLE_SET.has(styleRaw) ? styleRaw : 'Normal';
-  const engineBackend = body.engine === 'turbo' ? 'turbo' : 'chesscom';
+  const engineBackend = params.engine === 'turbo' ? 'turbo' : 'chesscom';
 
   if (engineBackend === 'turbo') {
     const result = searchPosition({
@@ -184,10 +193,10 @@ app.post('/api/search', (req: Request, res: Response) => {
     minDepth,
     multiPV,
     style,
-    useBook: body.useBook !== false,
-    allowGambitsAnyStyle: body.allowGambitsAnyStyle === true,
-    qchecks: typeof body.qchecks === 'boolean' ? body.qchecks : timeLimitMs > 550,
-    singular: typeof body.singular === 'boolean' ? body.singular : timeLimitMs > 550,
+    useBook: parseBoolean(params.useBook, true),
+    allowGambitsAnyStyle: parseBoolean(params.allowGambitsAnyStyle, false),
+    qchecks: parseBoolean(params.qchecks, timeLimitMs > 550),
+    singular: parseBoolean(params.singular, timeLimitMs > 550),
   });
 
   if (cfcRes.badFen) {
@@ -208,6 +217,14 @@ app.post('/api/search', (req: Request, res: Response) => {
     opening: cfcRes.opening || null,
     engine: `Claude-For-Chess.com (${CfcEngine.NAME} ${CfcEngine.VERSION})`,
   });
+}
+
+app.get('/api/search', (req: Request, res: Response) => {
+  runSearchRequest(req.query as Record<string, unknown>, res);
+});
+
+app.post('/api/search', (req: Request, res: Response) => {
+  runSearchRequest(req.body as Record<string, unknown> | undefined, res);
 });
 
 app.post('/api/reset', (_req: Request, res: Response) => {
