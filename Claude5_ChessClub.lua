@@ -107,9 +107,9 @@ BoardTracker.CHESS_CLUB_PLACE_ID = 139394516128799
 BoardTracker.chessClubKingCaptureCompatibility = false -- capturing a king is never a legal chess move
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 0.45, softLimit = 0.21, maxDepth = 26, minDepth = 5, easyMinDepth = 0, easyMargin = 210, easyReduce = 2, qchecks = true, singular = false },
-    Blitz = { timeLimit = 5.60, softLimit = 2.10, maxDepth = 42, minDepth = 7, easyMinDepth = 10, easyMargin = 250, easyReduce = 3, qchecks = true, singular = true },
-    Deep = { timeLimit = 16.00, softLimit = 6.20, maxDepth = 54, minDepth = 8, easyMinDepth = 12, easyMargin = 320, easyReduce = 3, qchecks = true, singular = true },
+    Instant = { timeLimit = 1.05, softLimit = 0.38, maxDepth = 30, minDepth = 5, easyMinDepth = 6, easyMargin = 150, easyReduce = 2, qchecks = true, singular = false },
+    Blitz = { timeLimit = 6.20, softLimit = 2.30, maxDepth = 42, minDepth = 6, easyMinDepth = 9, easyMargin = 220, easyReduce = 2, qchecks = true, singular = true },
+    Deep = { timeLimit = 16.00, softLimit = 6.50, maxDepth = 54, minDepth = 8, easyMinDepth = 11, easyMargin = 280, easyReduce = 2, qchecks = true, singular = true },
 }
 
 local ENGINE_MODE_ORDER = { "Instant", "Blitz", "Deep" }
@@ -3672,7 +3672,7 @@ local MOB_N, MOB_B, MOB_R, MOB_Q = 4, 3, 2, 1
 local ATK_UNIT = { 0, 2, 2, 3, 5, 0 }
 local attackBoost = 1.48
 local THREAT = { [2] = 22, [3] = 22, [4] = 34, [5] = 46 }
-local LAZY = 380
+local LAZY = 260
 
 local function kdist(a, b)
 	local dr = PRE.R[a] - PRE.R[b]
@@ -4336,7 +4336,7 @@ local LMR = {}
 for d = 1, 64 do
 	LMR[d] = {}
 	for m = 1, 64 do
-		LMR[d][m] = floor(0.55 + math.log(d) * math.log(m) / 2.35)
+		LMR[d][m] = floor(0.6 + math.log(d) * math.log(m) / 2.4)
 	end
 end
 
@@ -4344,8 +4344,8 @@ local nodes = 0
 local stopFlag = false
 local deadline = 0
 local yieldFn, cancelFn
-local yieldEvery = 0.0085
-local yieldMin, yieldMax = 0.0040, 0.0105
+local yieldEvery = 0.014
+local yieldMin, yieldMax = 0.010, 0.022
 local nextYield = 0
 local searchStart = 0
 local selDepth = 0
@@ -4368,10 +4368,10 @@ local function checkLimits()
 		local waited = yieldFn()
 		local y1 = clock()
 		T._wait = (T._wait or 0) + (y1 - y0)
-		-- 60fps-friendly frame slice (~45% default, ~68% standard search, ~88% short Instant/bullet burst)
+		-- 60fps-friendly frame slice (~35% ponder/live-review, ~50% standard, ~60% foreground search)
 		if type(waited) == "number" and waited > 0 then
 			if waited > 0.025 then waited = 0.025 end
-			local frac = (yieldMax >= 0.012) and 0.88 or ((yieldMax >= 0.008) and 0.68 or 0.45)
+			local frac = (yieldMax >= 0.015) and 1.45 or ((yieldMax >= 0.008) and 0.95 or 0.35)
 			local slice = waited * frac
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
@@ -4416,16 +4416,16 @@ end
 local ttGeneration = 1
 
 local T = { -- search tuning constants (one table: the engine is close to Lua's 200-locals limit)
-	LMR_DIV = 2.35, LMR_BASE = 0.55, RFP = 90, RFP_DEPTH = 6,
-	FUT_BASE = 120, FUT_STEP = 95, FUT_DEPTH = 4, LMP_BASE = 4, LMP_DEPTH = 4,
-	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 24, SEE_PRUNE = 90, DELTA = 240, MIN_GEN = 1,
+	LMR_DIV = 2.4, LMR_BASE = 0.6, RFP = 90, RFP_DEPTH = 6,
+	FUT_BASE = 100, FUT_STEP = 90, FUT_DEPTH = 4, LMP_BASE = 3, LMP_DEPTH = 4,
+	NMP_BASE = 3, NMP_DIV = 4, NMP_MIN = 3, ASP = 22, SEE_PRUNE = 80, DELTA = 200, MIN_GEN = 1,
 }
 T.QUIETS = {}
 for qi = 0, MAXPLY + 4 do
 	T.QUIETS[qi] = {}
 end
 T._wait = 0
-local FEAT = { qchecks = true, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
+local FEAT = { qchecks = true, razor = false, improving = true, singular = false, lmrhist = true, notimprovingLMR = false, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
 function Claude1.tune(p)
 	if p.lmrDiv then T.LMR_DIV = p.lmrDiv end
@@ -4615,7 +4615,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 256 == 0 then
+	if nodes % 512 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4772,22 +4772,19 @@ local function qsearch(alpha, beta, ply, chk, qd)
 						canChk = (ekRow[to] ~= 0)
 					end
 				end
-				if canChk and makeMove(m, false) then
+				if canChk and see(m) >= 0 and makeMove(m, false) then
 					if givesCheckAfter(qfrom, to, flag, 3 - side) then
+						local score = -qsearch(-beta, -alpha, ply + 1, true, 1)
 						unmakeMove(m)
-						if see(m) >= 0 and makeMove(m, false) then
-							local score = -qsearch(-beta, -alpha, ply + 1, true, 1)
-							unmakeMove(m)
-							if stopFlag then
-								return 0
-							end
-							if score > best then
-								best = score
-								if score > alpha then
-									alpha = score
-									if score >= beta then
-										return score
-									end
+						if stopFlag then
+							return 0
+						end
+						if score > best then
+							best = score
+							if score > alpha then
+								alpha = score
+								if score >= beta then
+									return score
 								end
 							end
 						end
@@ -4815,7 +4812,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 256 == 0 then
+	if nodes % 512 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4887,7 +4884,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 
 	local staticEval = -INF
 	if not incheck then
-		staticEval = (depth <= 5 or isPV) and evaluate(alpha - 240, beta + 240) or evalFast()
+		staticEval = evalFast()
 		if tthit and ttdepth >= 0 then
 			if (ttflag == 1) or (ttflag == 2 and ttscore > staticEval) or (ttflag == 3 and ttscore < staticEval) then
 				staticEval = ttscore
@@ -4928,26 +4925,6 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 			end
 			if FEAT.matethreat and score < -MATE_BOUND then
 				depth = depth + 1 -- passing loses to a mate threat: calculate this node deeper
-			end
-		end
-		-- ProbCut: shallow reduced-depth verification of winning captures
-		if depth >= 5 and abs(beta) < MATE_BOUND and staticEval >= beta + 145 then
-			local pcBeta = beta + 220
-			local pcList, pcScores = MV[ply], MSC[ply]
-			local pcN = generate(pcList, true)
-			scoreMoves(pcList, pcScores, pcN, 0, ply, 0)
-			for pci = 1, pcN do
-				local pcm = pickMove(pcList, pcScores, pcN, pci)
-				local pcSee = see(pcm)
-				if pcSee >= 0 and staticEval + pcSee >= pcBeta - 60 and makeMove(pcm, false) then
-					local pcRest = pcm // 128
-					local pcScore = -search(depth - 4, -pcBeta, -pcBeta + 1, ply + 1, false, true, givesCheckAfter(pcm % 128, pcRest % 128, (pcRest // 128) // 8, 3 - side))
-					unmakeMove(pcm)
-					if stopFlag then return 0 end
-					if pcScore >= pcBeta then
-						return pcScore
-					end
-				end
 			end
 		end
 	end
@@ -5033,8 +5010,6 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					skip = true -- late move pruning
 				elseif depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha then
 					skip = true -- futility pruning
-				elseif depth <= 2 and HISTORY[((3 - side == 1) and -64 or 4032) + SQ64[from] * 64 + SQ64[to]] < -7000 then
-					skip = true -- history leaf pruning
 				end
 			end
 
@@ -5048,7 +5023,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 					score = -search(newDepth, -beta, -alpha, ply + 1, isPV, true, givesCheck)
 				else
 					local reduction = 0
-					if depth >= 3 and legal >= 2 and isQuiet and not incheck and givesCheck == false and not advPawn then
+					if depth >= 3 and legal > 3 and isQuiet and not incheck and givesCheck == false and not advPawn then
 						local dd = depth > 63 and 63 or depth
 						local mm = legal > 63 and 63 or legal
 						reduction = LMR[dd][mm]
@@ -5059,7 +5034,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 							local hv = HISTORY[((3 - side == 1) and -64 or 4032) + SQ64[from] * 64 + SQ64[to]]
 							if hv > 5000 then
 								reduction = reduction - 1
-							elseif hv < -3000 then
+							elseif hv < -4500 then
 								reduction = reduction + 1
 							end
 						end
@@ -6773,10 +6748,10 @@ local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle
 			if tags[styleNameIn] then sc = sc + 5 end
 			if styleNameIn == "Alien" and tags.Alien then sc = sc + 8 end
 			if tags.Alien and alienAlways then
-				sc = sc + ((styleNameIn == "Alien" or styleNameIn == "Tal" or styleNameIn == "Morphy" or styleNameIn == "Aggressive") and 14 or 2)
+				sc = sc + ((styleNameIn == "Alien" or styleNameIn == "Tal" or styleNameIn == "Morphy" or styleNameIn == "Aggressive") and 14 or 0)
 			end
 			if tags.G then
-				if gambitsAnyStyle ~= false then
+				if gambitsAnyStyle then
 					sc = sc + (st.gambit >= 120 and 6 or (styleNameIn == "Normal" and 0 or 2))
 				else
 					if st.gambit < 60 then sc = sc - 5 elseif st.gambit >= 120 then sc = sc + 2 end
@@ -7015,9 +6990,9 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.0085
-	yieldMin = opts.yieldMin or 0.0040
-	yieldMax = opts.yieldMax or 0.0105
+	yieldEvery = opts.yieldEvery or 0.014
+	yieldMin = opts.yieldMin or 0.010
+	yieldMax = opts.yieldMax or 0.022
 	rootSide = side
 
 	rootInCheck = inCheck()
@@ -7050,7 +7025,7 @@ local function searchCore(opts)
 			rootMoves,
 			styleName,
 			opts.alienGambits ~= false,
-			opts.allowGambitsAnyStyle ~= false
+			opts.allowGambitsAnyStyle == true
 		)
 		result.gambit = opportunity -- {uci, name}: a named gambit is available in this position
 		if bookMove then
@@ -7141,7 +7116,7 @@ local function searchCore(opts)
 		local iterStart = clock()
 		local entry, score, pv
 
-		if depth >= 3 and prevScore and abs(prevScore) < MATE_BOUND then
+		if depth >= 4 and prevScore and abs(prevScore) < MATE_BOUND then
 			local delta = T.ASP
 			local alpha, beta = prevScore - delta, prevScore + delta
 			while true do
@@ -7235,7 +7210,7 @@ local function searchCore(opts)
 			end
 			if scoreDrop >= 30 then soft = math.min(soft * 1.6, hardLimit * 0.85) end
 			if changed then soft = math.min(soft * 1.25, hardLimit * 0.85) end
-			local nodeFloor = (softLimit <= 0.24) and 9000 or ((softLimit <= 0.65) and 22000 or 48000)
+			local nodeFloor = (softLimit <= 0.24) and 6000 or ((softLimit <= 0.65) and 15000 or 35000)
 			local enoughWork = (bookMove ~= nil) or (#rootMoves <= 1) or nodes >= nodeFloor or elapsed >= hardLimit * 0.78
 			if enoughWork and elapsed >= soft then
 				result.stop = 'soft'
@@ -7370,11 +7345,11 @@ local function searchCore(opts)
 		end
 		-- the engine's own evaluation has the last word: gambit lines are accepted up to the style's
 		-- gambit margin (or universal gambit margin when enabled across all styles)
-		local allowAnyStyleGambits = opts.allowGambitsAnyStyle ~= false
-		local margin = bookGambit and (allowAnyStyleGambits and math.max(style.gambit, 110) or style.gambit) or 75
+		local allowAnyStyleGambits = opts.allowGambitsAnyStyle == true
+		local margin = bookGambit and (allowAnyStyleGambits and math.max(style.gambit, 65) or style.gambit) or 75
 		local needsConsensus = bookGambit and (not allowAnyStyleGambits) and style.gambit < 120 and at ~= 1
-		if bookAlien and opts.alienGambits ~= false then
-			margin = math.max(margin, (style.gambit >= 120) and 300 or 200)
+		if bookAlien and opts.alienGambits ~= false and (style.gambit >= 120 or allowAnyStyleGambits) then
+			margin = math.max(margin, (style.gambit >= 120) and 280 or 160)
 			needsConsensus = false
 		end
 		if needsConsensus or abs(topScore) >= MATE_BOUND or chosen.score < topScore - margin then
@@ -7668,7 +7643,7 @@ label = "CASUAL", minimumLoss = 0, maximumLoss = 180, estimated =
 "1000-ish", }, Beginner = { label = "BEGINNER", minimumLoss = 0,
 maximumLoss = 320, estimated = "600-ish", }, }
 EngineCore.multiArrowEnabled = false EngineCore.rankedArrows = {}
-EngineCore.allowGambitsAnyStyle = true
+EngineCore.allowGambitsAnyStyle = false
 
 
 EngineCore.MG_VALUE = { pawn = 100, knight = 325, bishop = 335, rook =
@@ -8514,56 +8489,76 @@ function OpeningBook.findCandidates(board, selectedSide)
     local styleName = EngineCore.enginePreference or "Normal"
     local aggressiveStyles = { Alien = true, Tal = true, Morphy = true, Aggressive = true, Kasparov = true }
     local solidStyles = { Defensive = true, Passive = true, Petrosian = true, Karpov = true }
-    local anyGambit = EngineCore.allowGambitsAnyStyle ~= false
+    local anyGambit = EngineCore.allowGambitsAnyStyle == true
     local bestByUci = {}
     local bestGambitInfo, bestGambitPriority = nil, -math.huge
     for lineOrder, line in ipairs(OpeningBook.lines) do
-        local workingBoard = OpeningBook.createStartingBoard()
-        local colorToMove = "white"
-        for plyIndex = 0, #line.moves do
-            if OpeningBook.positionMatches(workingBoard, board) and colorToMove == selectedSide then
-                local nextUci = line.moves[plyIndex + 1]
-                if nextUci then
-                    local priority = 1000 - lineOrder
-                    if line.styles and string.find(line.styles, styleName, 1, true) then
-                        priority += 500
-                    end
-                    if line.gambit then
-                        if aggressiveStyles[styleName] then
-                            priority += 450
-                        elseif anyGambit and styleName ~= "Normal" and not solidStyles[styleName] then
-                            priority += 60
-                        elseif solidStyles[styleName] then
-                            priority -= 350
-                        else
-                            priority -= 220
+        local isTrap = line.gambit and (
+            string.find(line.name or "", "Alien", 1, true)
+            or string.find(line.name or "", "Martian", 1, true)
+            or string.find(line.name or "", "Englund", 1, true)
+            or string.find(line.name or "", "Stafford", 1, true)
+            or string.find(line.name or "", "Halloween", 1, true)
+            or string.find(line.name or "", "Traxler", 1, true)
+            or string.find(line.name or "", "Blackmar-Diemer", 1, true)
+            or string.find(line.name or "", "Fried Liver", 1, true)
+        )
+        local allowLine = true
+        if line.gambit then
+            if isTrap then
+                allowLine = (styleName == "Alien") or (aggressiveStyles[styleName] and anyGambit)
+            else
+                allowLine = aggressiveStyles[styleName] or (anyGambit and not solidStyles[styleName])
+            end
+        end
+        if allowLine then
+            local workingBoard = OpeningBook.createStartingBoard()
+            local colorToMove = "white"
+            for plyIndex = 0, #line.moves do
+                if OpeningBook.positionMatches(workingBoard, board) and colorToMove == selectedSide then
+                    local nextUci = line.moves[plyIndex + 1]
+                    if nextUci then
+                        local priority = 1000 - lineOrder
+                        if line.styles and string.find(line.styles, styleName, 1, true) then
+                            priority += 500
                         end
-                    end
-                    local prev = bestByUci[nextUci]
-                    if not prev or priority > prev.priority then
-                        local candidate = OpeningBook.makeCandidate(
-                            board, selectedSide, line, nextUci, line.moves[plyIndex + 2], plyIndex
-                        )
-                        if candidate then
-                            bestByUci[nextUci] = { candidate = candidate, priority = priority }
-                            if line.gambit and priority > bestGambitPriority then
-                                bestGambitPriority = priority
-                                bestGambitInfo = { uci = nextUci, name = line.name }
+                        if line.gambit then
+                            if aggressiveStyles[styleName] then
+                                priority += 450
+                            elseif anyGambit and styleName ~= "Normal" and not solidStyles[styleName] then
+                                priority += 60
+                            elseif solidStyles[styleName] then
+                                priority -= 350
+                            else
+                                priority -= 220
+                            end
+                        end
+                        local prev = bestByUci[nextUci]
+                        if not prev or priority > prev.priority then
+                            local candidate = OpeningBook.makeCandidate(
+                                board, selectedSide, line, nextUci, line.moves[plyIndex + 2], plyIndex
+                            )
+                            if candidate then
+                                bestByUci[nextUci] = { candidate = candidate, priority = priority }
+                                if line.gambit and priority > bestGambitPriority then
+                                    bestGambitPriority = priority
+                                    bestGambitInfo = { uci = nextUci, name = line.name }
+                                end
                             end
                         end
                     end
                 end
+                local playedUci = line.moves[plyIndex + 1]
+                if not playedUci then
+                    break
+                end
+                local nextWorkingBoard = OpeningBook.applyBookMove(workingBoard, colorToMove, playedUci)
+                if not nextWorkingBoard then
+                    break
+                end
+                workingBoard = nextWorkingBoard
+                colorToMove = opposite(colorToMove)
             end
-            local playedUci = line.moves[plyIndex + 1]
-            if not playedUci then
-                break
-            end
-            local nextWorkingBoard = OpeningBook.applyBookMove(workingBoard, colorToMove, playedUci)
-            if not nextWorkingBoard then
-                break
-            end
-            workingBoard = nextWorkingBoard
-            colorToMove = opposite(colorToMove)
         end
     end
 
@@ -8791,11 +8786,11 @@ end
 -- Claude 6 Gemini Edition integration: engine glue, pondering, stable premove,
 -- gambit awareness, clock-aware time, input-mismatch recovery, and game recorder.
 -- ============================================================================
-EngineCore.CLAUDE_YIELD_INTERVAL = 0.0085
-EngineCore.CLAUDE_YIELD_MIN = 0.0040
-EngineCore.CLAUDE_YIELD_MAX = 0.0105
-EngineCore.PONDER_YIELD_MIN = 0.0012
-EngineCore.PONDER_YIELD_MAX = 0.0024
+EngineCore.CLAUDE_YIELD_INTERVAL = 0.014
+EngineCore.CLAUDE_YIELD_MIN = 0.010
+EngineCore.CLAUDE_YIELD_MAX = 0.022
+EngineCore.PONDER_YIELD_MIN = 0.0015
+EngineCore.PONDER_YIELD_MAX = 0.0032
 EngineCore.foregroundWanted = 0
 
 EngineCore.bestMoveOnly = false
@@ -8916,7 +8911,7 @@ function EngineCore.claudeSearch(board, selectedSide, options)
         singular = options.singular,
         useBook = options.useBook,
         alienGambits = options.alienGambits ~= false,
-        allowGambitsAnyStyle = options.allowGambitsAnyStyle ~= nil and options.allowGambitsAnyStyle or (EngineCore.allowGambitsAnyStyle ~= false),
+        allowGambitsAnyStyle = (options.allowGambitsAnyStyle == true) or (options.allowGambitsAnyStyle == nil and EngineCore.allowGambitsAnyStyle == true),
         multiPV = options.multiPV or TOP_MOVE_COUNT,
         style = options.style or EngineCore.enginePreference,
         yield = task.wait,
@@ -9102,19 +9097,19 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         hardLimit = math.min(hardLimit, math.max(0.45, myClock / 14))
         softLimit = math.min(softLimit, math.max(0.20, myClock / 32))
         if myClock < 4 then
-            softLimit, hardLimit = 0.07, 0.16
+            softLimit, hardLimit = 0.08, 0.18
             effectiveMinDepth = math.min(effectiveMinDepth, 3)
         elseif myClock < 10 then
-            softLimit = math.min(softLimit, 0.15)
-            hardLimit = math.min(hardLimit, 0.34)
+            softLimit = math.min(softLimit, 0.18)
+            hardLimit = math.min(hardLimit, 0.40)
             effectiveMinDepth = math.min(effectiveMinDepth, 4)
         elseif myClock < 22 then
-            softLimit = math.min(softLimit, 0.28)
-            hardLimit = math.min(hardLimit, 0.60)
+            softLimit = math.min(softLimit, 0.32)
+            hardLimit = math.min(hardLimit, 0.72)
             effectiveMinDepth = math.min(effectiveMinDepth, 5)
         elseif myClock < 42 then
-            softLimit = math.min(softLimit, 0.55)
-            hardLimit = math.min(hardLimit, 1.15)
+            softLimit = math.min(softLimit, 0.65)
+            hardLimit = math.min(hardLimit, 1.40)
             effectiveMinDepth = math.min(effectiveMinDepth, 6)
         end
     end
@@ -9131,9 +9126,9 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         singular = mode.singular,
         multiPV = lineCount,
         style = style,
-        yieldEvery = isBulletQuick and 0.0135 or nil,
-        yieldMin = isBulletQuick and 0.0065 or nil,
-        yieldMax = isBulletQuick and 0.0145 or nil,
+        yieldEvery = isBulletQuick and 0.015 or nil,
+        yieldMin = isBulletQuick and 0.010 or nil,
+        yieldMax = isBulletQuick and 0.024 or nil,
         cancelCheck = cancelCheck,
         onProgress = function(snapshot)
             if cancelled() or not progressCallback then
@@ -12206,15 +12201,15 @@ do
                 softLimit = fastLive and 0.08 or 0.20,
                 minDepth = fastLive and 3 or 4,
                 maxDepth = fastLive and 12 or 14,
-                multiPV = only and 1 or 3,
+                multiPV = only and 1 or 2,
                 style = "Normal",
                 useBook = false,
                 qchecks = false,
                 singular = false,
                 yield = task.wait,
-                yieldEvery = fastLive and 0.0016 or 0.0022,
-                yieldMin = fastLive and 0.0008 or 0.0009,
-                yieldMax = fastLive and 0.0020 or 0.0026,
+                yieldEvery = fastLive and 0.0055 or 0.0075,
+                yieldMin = fastLive and 0.0035 or 0.0045,
+                yieldMax = fastLive and 0.0070 or 0.0095,
                 onlyMoves = only,
                 cancel = function()
                     return not HUB.alive() or (EngineCore.foregroundWanted or 0) > 0
@@ -13433,7 +13428,7 @@ createButton(MobileSupport.settingsPanel, "NewGameSwitch", "NEW GAME (CLEAR MEMO
 createButton(MobileSupport.settingsPanel, "CopyLogSwitch", "COPY GAME LOG", UDim2.fromOffset(12, 320), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
 createButton(MobileSupport.settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG", UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 createButton(MobileSupport.settingsPanel, "FairPlaySwitch", "FAIR PLAY: OFF", UDim2.fromOffset(12, 364), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(MobileSupport.settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY STYLE): ON", UDim2.new(0.5, 6, 0, 364), UDim2.new(0.5, -18, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY STYLE): OFF", UDim2.new(0.5, 6, 0, 364), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
 createButton(MobileSupport.settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF/LI)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
 createButton(MobileSupport.settingsPanel, "FairPlayTestSwitch", "TEST FAIR PLAY", UDim2.new(0.5, 6, 0, 408), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 createButton(MobileSupport.settingsPanel, "LiveReviewSwitch", "LIVE REVIEW: ON", UDim2.fromOffset(12, 452), UDim2.new(0.5, -18, 0, 36), THEME.success)
