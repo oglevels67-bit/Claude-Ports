@@ -8664,6 +8664,37 @@ do
                 only[string.lower(u)] = true
             end
         end
+        if EngineCore.remoteEngineEnabled and not only then
+            local remoteRes = EngineCore.queryRemoteEngine(fen, {
+                timeLimit = fastLive and 0.16 or 0.34,
+                softLimit = fastLive and 0.08 or 0.20,
+                maxDepth = fastLive and 14 or 16,
+                multiPV = 2,
+                style = "Normal",
+            })
+            if remoteRes and remoteRes.lines and #remoteRes.lines > 0 then
+                local whiteToMove = string.match(fen, "^%S+ (%a)") == "w"
+                local function rLineToApi(line, depthVal)
+                    local out = {
+                        move = string.lower(line.uci),
+                        depth = depthVal or line.depth or 0,
+                        pv = line.pv,
+                        source = "Claude 7 Remote",
+                    }
+                    if math.abs(line.score) > 29700 then
+                        local plies = math.max(1, 30000 - math.abs(line.score))
+                        local moves = math.ceil(plies / 2)
+                        out.mate = ((line.score > 0) == whiteToMove) and moves or -moves
+                    else
+                        out.centipawns = whiteToMove and line.score or -line.score
+                    end
+                    return out
+                end
+                local primary = rLineToApi(remoteRes.lines[1], remoteRes.depth)
+                local second = remoteRes.lines[2] and rLineToApi(remoteRes.lines[2], remoteRes.depth) or nil
+                return primary, nil, second
+            end
+        end
         local res = nil
         for attempt = 1, 3 do
             local waited = os.clock()
@@ -9445,6 +9476,122 @@ EngineCore.CLAUDE_YIELD_MAX = 0.022
 EngineCore.PONDER_YIELD_MIN = 0.0015
 EngineCore.PONDER_YIELD_MAX = 0.0032
 EngineCore.foregroundWanted = 0
+EngineCore.remoteEngineEnabled = false
+EngineCore.remoteEngineUrl = ""
+EngineCore.remoteCooldownUntil = 0
+EngineCore.remoteLastNps = 0
+EngineCore.remoteLastElapsedMs = 0
+
+function EngineCore.findHttpRequest()
+    for _, name in ipairs({ "request", "http_request" }) do
+        local fn = rawget(GENV, name) or rawget(_G, name)
+        if type(fn) == "function" then return fn end
+    end
+    local synTbl = rawget(GENV, "syn") or rawget(_G, "syn")
+    if type(synTbl) == "table" and type(synTbl.request) == "function" then
+        return synTbl.request
+    end
+    local httpTbl = rawget(GENV, "http") or rawget(_G, "http")
+    if type(httpTbl) == "table" and type(httpTbl.request) == "function" then
+        return httpTbl.request
+    end
+    return nil
+end
+
+function EngineCore.normalizeRemoteUrl(raw)
+    if type(raw) ~= "string" then return "" end
+    local s = string.gsub(raw, "^%s+", "")
+    s = string.gsub(s, "%s+$", "")
+    s = string.gsub(s, "/+$", "")
+    if s == "" then return "" end
+    if not string.match(s, "^https?://") then
+        s = "https://" .. s
+    end
+    return s
+end
+
+function EngineCore.testRemoteEngine(rawUrl)
+    local base = EngineCore.normalizeRemoteUrl(rawUrl or EngineCore.remoteEngineUrl)
+    if base == "" then
+        return false, "Enter your server URL in Remote URL first."
+    end
+    local reqFn = EngineCore.findHttpRequest()
+    local started = os.clock()
+    local ok, resp = pcall(function()
+        if reqFn then
+            return reqFn({ Url = base .. "/health", Method = "GET" })
+        end
+        return { StatusCode = 200, Body = game:HttpGet(base .. "/health") }
+    end)
+    if not ok or type(resp) ~= "table" then
+        return false, "Remote connection failed."
+    end
+    local code = tonumber(resp.StatusCode or resp.statusCode or 200) or 0
+    if code < 200 or code >= 300 or type(resp.Body) ~= "string" then
+        return false, "Remote HTTP " .. tostring(code)
+    end
+    local dOk, data = pcall(function() return HttpService:JSONDecode(resp.Body) end)
+    if dOk and type(data) == "table" and data.ok then
+        EngineCore.remoteCooldownUntil = 0
+        local ms = math.floor((os.clock() - started) * 1000 + 0.5)
+        return true, tostring(data.engine or "Remote Engine") .. " ready (" .. tostring(ms) .. "ms)"
+    end
+    return false, "Invalid response from /health."
+end
+
+function EngineCore.queryRemoteEngine(fen, options)
+    if not EngineCore.remoteEngineEnabled then return nil end
+    if os.clock() < (EngineCore.remoteCooldownUntil or 0) then return nil end
+    local base = EngineCore.normalizeRemoteUrl(EngineCore.remoteEngineUrl)
+    if base == "" then return nil end
+    local reqFn = EngineCore.findHttpRequest()
+    if not reqFn then return nil end
+
+    local payload = {
+        fen = fen,
+        timeLimitMs = math.max(50, math.min(8000, math.floor(((options and options.timeLimit) or 0.45) * 1000 + 0.5))),
+        softLimitMs = math.max(30, math.min(8000, math.floor(((options and options.softLimit) or 0.25) * 1000 + 0.5))),
+        maxDepth = math.min(30, (options and options.maxDepth) or 24),
+        minDepth = (options and options.minDepth) or 4,
+        multiPV = math.max(1, math.min(3, (options and options.multiPV) or TOP_MOVE_COUNT)),
+        style = (options and options.style) or EngineCore.enginePreference or "Normal",
+    }
+
+    local ok, resp = pcall(function()
+        return reqFn({
+            Url = base .. "/api/search",
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = HttpService:JSONEncode(payload),
+        })
+    end)
+    if not ok or type(resp) ~= "table" then
+        EngineCore.remoteCooldownUntil = os.clock() + 3.0
+        return nil
+    end
+    local code = tonumber(resp.StatusCode or resp.statusCode or 0) or 0
+    if code < 200 or code >= 300 or type(resp.Body) ~= "string" then
+        EngineCore.remoteCooldownUntil = os.clock() + 3.0
+        return nil
+    end
+    local dOk, data = pcall(function() return HttpService:JSONDecode(resp.Body) end)
+    if not dOk or type(data) ~= "table" or not data.ok or type(data.lines) ~= "table" or #data.lines == 0 then
+        EngineCore.remoteCooldownUntil = os.clock() + 3.0
+        return nil
+    end
+
+    EngineCore.remoteLastNps = tonumber(data.nps) or 0
+    EngineCore.remoteLastElapsedMs = tonumber(data.elapsedMs) or 0
+    return {
+        lines = data.lines,
+        depth = tonumber(data.depth) or 0,
+        nodes = tonumber(data.nodes) or 0,
+        elapsed = (tonumber(data.elapsedMs) or 0) / 1000,
+        nps = tonumber(data.nps) or 0,
+        timedOut = data.timedOut == true,
+        remote = true,
+    }
+end
 
 EngineCore.bestMoveOnly = false
 EngineCore.ponderEnabled = false
@@ -9548,8 +9695,17 @@ function EngineCore.claudeSearch(board, selectedSide, options)
         return false
     end
 
+    local fenToSearch = options.fen or EngineCore.boardToFen(board, selectedSide)
+    if not isBackground and EngineCore.remoteEngineEnabled and not options.onlyMoves and options.useBook ~= false then
+        local remoteRes = EngineCore.queryRemoteEngine(fenToSearch, options)
+        if remoteRes and remoteRes.lines and #remoteRes.lines > 0 and not combinedCancel() then
+            EngineCore.foregroundWanted = math.max(0, (EngineCore.foregroundWanted or 1) - 1)
+            return remoteRes
+        end
+    end
+
     local ok, result = pcall(Claude1.search, {
-        fen = options.fen or EngineCore.boardToFen(board, selectedSide),
+        fen = fenToSearch,
         timeLimit = options.timeLimit,
         softLimit = options.softLimit,
         maxDepth = options.maxDepth,
@@ -9786,7 +9942,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines)
     end
 
-    local provider = "Claude 6 Gemini Edition"
+    local provider = (result and result.remote) and "Claude 7 Remote" or "Claude 6 Gemini Edition"
     if result and result.error then
         warn("[Claude 6 Gemini] search error: " .. tostring(result.error))
     end
@@ -11277,7 +11433,7 @@ do
 end
 
 createLabel(MobileSupport.settingsPage, "SettingsTitle", "HUB SETTINGS", UDim2.fromOffset(2, 0), UDim2.new(1, -4, 0, 24), 13, THEME.text, Enum.Font.GothamBold)
-MobileSupport.settingsPanel = createPanel(MobileSupport.settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 502))
+MobileSupport.settingsPanel = createPanel(MobileSupport.settingsPage, "SettingsPanel", UDim2.fromOffset(0, 31), UDim2.new(1, 0, 0, 586))
 
 MobileSupport.settingsSideButton = createButton(MobileSupport.settingsPanel, "SideSetting", "PLAYING COLOR: WHITE", UDim2.fromOffset(12, 12), UDim2.new(1, -24, 0, 36), Color3.fromRGB(196, 200, 216))
 MobileSupport.settingsSideButton.TextColor3 = Color3.fromRGB(31, 35, 48)
@@ -11300,8 +11456,35 @@ createButton(MobileSupport.settingsPanel, "GambitAnyStyleSwitch", "GAMBITS (ANY 
 createButton(MobileSupport.settingsPanel, "ReviewSourceSwitch", "REVIEW: AUTO (SF/LI)", UDim2.fromOffset(12, 408), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
 createButton(MobileSupport.settingsPanel, "FairPlayTestSwitch", "TEST FAIR PLAY", UDim2.new(0.5, 6, 0, 408), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 createButton(MobileSupport.settingsPanel, "LiveReviewSwitch", "LIVE REVIEW: ON", UDim2.fromOffset(12, 452), UDim2.new(1, -24, 0, 36), THEME.success)
+createButton(MobileSupport.settingsPanel, "RemoteEngineSwitch", "REMOTE ENGINE: OFF", UDim2.fromOffset(12, 496), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "RemoteTestSwitch", "TEST REMOTE", UDim2.new(0.5, 6, 0, 496), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 
-MobileSupport.modeInfoPanel = createPanel(MobileSupport.settingsPage, "ModeInfo", UDim2.fromOffset(0, 542), UDim2.new(1, 0, 0, 168))
+do
+    local urlBox = Instance.new("TextBox")
+    urlBox.Name = "RemoteUrlBox"
+    urlBox.Position = UDim2.fromOffset(12, 540)
+    urlBox.Size = UDim2.new(1, -24, 0, 34)
+    urlBox.BackgroundColor3 = THEME.surface2
+    urlBox.BorderSizePixel = 0
+    urlBox.ClearTextOnFocus = false
+    urlBox.Font = Enum.Font.Code
+    urlBox.PlaceholderText = "Remote URL (e.g. https://claudechessroblox.onrender.com)"
+    urlBox.PlaceholderColor3 = THEME.muted
+    urlBox.Text = ""
+    urlBox.TextSize = 11
+    urlBox.TextColor3 = THEME.text
+    urlBox.TextXAlignment = Enum.TextXAlignment.Left
+    urlBox.Parent = MobileSupport.settingsPanel
+    addCorner(urlBox, 8)
+    addStroke(urlBox, Color3.new(1, 1, 1), 0.88, 1)
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 10)
+    pad.PaddingRight = UDim.new(0, 10)
+    pad.Parent = urlBox
+    MobileSupport.remoteUrlBox = urlBox
+end
+
+MobileSupport.modeInfoPanel = createPanel(MobileSupport.settingsPage, "ModeInfo", UDim2.fromOffset(0, 626), UDim2.new(1, 0, 0, 168))
 MobileSupport.modeInfoText = createLabel(
     MobileSupport.modeInfoPanel,
     "ModeInfoText",
@@ -11335,7 +11518,7 @@ local analyzing = false
 local menuVisible = true
 local collapsed = false
 local activeTab = "Analyze"
-MobileSupport.CONTENT_PAGE_HEIGHTS = { Analyze = 434, Threats = 434, Review = 434, Settings = 718 }
+MobileSupport.CONTENT_PAGE_HEIGHTS = { Analyze = 434, Threats = 434, Review = 434, Settings = 802 }
 
 local function updateContentScrolling(resetPosition)
     local pageHeight = MobileSupport.CONTENT_PAGE_HEIGHTS[activeTab] or 434
@@ -12848,6 +13031,12 @@ local function updateClaudeButtons()
         panel.LiveReviewSwitch.Text = liveOn and "LIVE REVIEW: ON" or "LIVE REVIEW: OFF"
         panel.LiveReviewSwitch.BackgroundColor3 = liveOn and THEME.success or THEME.surface2
     end
+
+    if panel:FindFirstChild("RemoteEngineSwitch") then
+        local remoteOn = EngineCore.remoteEngineEnabled == true
+        panel.RemoteEngineSwitch.Text = remoteOn and "REMOTE ENGINE: ON" or "REMOTE ENGINE: OFF"
+        panel.RemoteEngineSwitch.BackgroundColor3 = remoteOn and THEME.success or THEME.surface2
+    end
     MobileSupport.updateHeaderPills()
     if rs and type(rs.onLiveUiRefresh) == "function" then
         rs.onLiveUiRefresh()
@@ -12939,6 +13128,51 @@ MobileSupport.settingsPanel.FairPlayTestSwitch.Activated:Connect(function()
     local res = EngineCore.FairPlay.runSelfTest()
     setStatus(res.summary, res.passed and THEME.success or THEME.danger)
     print("[Claude 6 FairPlay Test]", res.summary)
+end)
+
+if MobileSupport.remoteUrlBox then
+    MobileSupport.remoteUrlBox.FocusLost:Connect(function()
+        EngineCore.remoteEngineUrl = EngineCore.normalizeRemoteUrl(MobileSupport.remoteUrlBox.Text)
+        MobileSupport.remoteUrlBox.Text = EngineCore.remoteEngineUrl
+        EngineCore.remoteCooldownUntil = 0
+        if EngineCore.remoteEngineUrl ~= "" then
+            setStatus("Remote URL saved: " .. EngineCore.remoteEngineUrl, THEME.accent2)
+        end
+    end)
+end
+
+MobileSupport.settingsPanel.RemoteEngineSwitch.Activated:Connect(function()
+    if MobileSupport.remoteUrlBox then
+        local typed = EngineCore.normalizeRemoteUrl(MobileSupport.remoteUrlBox.Text)
+        if typed ~= "" then
+            EngineCore.remoteEngineUrl = typed
+        end
+    end
+    if not EngineCore.remoteEngineEnabled and EngineCore.remoteEngineUrl == "" then
+        setStatus("Paste your server URL into the Remote URL box first.", THEME.warning)
+        return
+    end
+    EngineCore.remoteEngineEnabled = not EngineCore.remoteEngineEnabled
+    EngineCore.remoteCooldownUntil = 0
+    updateClaudeButtons()
+    setStatus(
+        EngineCore.remoteEngineEnabled
+            and ("Remote engine ON (" .. EngineCore.remoteEngineUrl .. ") — zero client search lag.")
+            or "Remote engine OFF — using local Luau search.",
+        EngineCore.remoteEngineEnabled and THEME.success or THEME.warning
+    )
+end)
+
+MobileSupport.settingsPanel.RemoteTestSwitch.Activated:Connect(function()
+    if MobileSupport.remoteUrlBox then
+        EngineCore.remoteEngineUrl = EngineCore.normalizeRemoteUrl(MobileSupport.remoteUrlBox.Text)
+        MobileSupport.remoteUrlBox.Text = EngineCore.remoteEngineUrl
+    end
+    setStatus("Testing remote engine...", THEME.accent2)
+    task.spawn(function()
+        local ok, msg = EngineCore.testRemoteEngine(EngineCore.remoteEngineUrl)
+        setStatus(msg, ok and THEME.success or THEME.danger)
+    end)
 end)
 
 local function redisplayCandidates()

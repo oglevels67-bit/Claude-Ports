@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "Claude Chess Remote Engine",
+  "description": "High-speed Node.js V8 chess engine API server and endpoint tester for Render and Roblox.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
