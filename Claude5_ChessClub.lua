@@ -107,9 +107,9 @@ BoardTracker.CHESS_CLUB_PLACE_ID = 139394516128799
 BoardTracker.chessClubKingCaptureCompatibility = false -- capturing a king is never a legal chess move
 
 local ENGINE_MODES = {
-    Instant = { timeLimit = 1.05, softLimit = 0.38, maxDepth = 30, minDepth = 5, easyMinDepth = 6, easyMargin = 150, easyReduce = 2, qchecks = true, singular = false },
-    Blitz = { timeLimit = 6.20, softLimit = 2.30, maxDepth = 42, minDepth = 6, easyMinDepth = 9, easyMargin = 220, easyReduce = 2, qchecks = true, singular = true },
-    Deep = { timeLimit = 16.00, softLimit = 6.50, maxDepth = 54, minDepth = 8, easyMinDepth = 11, easyMargin = 280, easyReduce = 2, qchecks = true, singular = true },
+    Instant = { timeLimit = 1.45, softLimit = 0.52, maxDepth = 32, minDepth = 5, easyMinDepth = 6, easyMargin = 150, easyReduce = 2, qchecks = false, singular = false },
+    Blitz = { timeLimit = 6.50, softLimit = 2.40, maxDepth = 44, minDepth = 7, easyMinDepth = 9, easyMargin = 220, easyReduce = 2, qchecks = true, singular = true },
+    Deep = { timeLimit = 16.50, softLimit = 6.80, maxDepth = 56, minDepth = 8, easyMinDepth = 11, easyMargin = 280, easyReduce = 2, qchecks = true, singular = true },
 }
 
 local ENGINE_MODE_ORDER = { "Instant", "Blitz", "Deep" }
@@ -4124,6 +4124,10 @@ local function dynamicTerms()
 		if qsq2 ~= 95 and qsq2 ~= 0 and devB >= 2 then dmg = dmg + 14 end
 		if qsq2 ~= 0 and (kingSq1 == 25 or kingSq1 == 26) then dmg = dmg - 14 end
 		if qsq1 ~= 0 and (kingSq2 == 95 or kingSq2 == 96) then dmg = dmg + 14 end
+		if board[35] == 1 and board[45] ~= 0 then dmg = dmg - 18 end
+		if board[36] == 1 and board[46] ~= 0 then dmg = dmg - 18 end
+		if board[85] == 9 and board[75] ~= 0 then dmg = dmg + 18 end
+		if board[86] == 9 and board[76] ~= 0 then dmg = dmg + 18 end
 	end
 
 	-- mop-up: drive a lone king to the edge and bring the winning king close
@@ -4355,7 +4359,11 @@ local lastBeat = 0
 local function checkLimits()
 	local now = clock()
 	lastBeat = now
-	if now >= deadline then
+	if T._abortRequested then
+		stopFlag = true
+		return
+	end
+	if now >= deadline and not T._inDepth1 then
 		stopFlag = true
 		return
 	end
@@ -4368,16 +4376,16 @@ local function checkLimits()
 		local waited = yieldFn()
 		local y1 = clock()
 		T._wait = (T._wait or 0) + (y1 - y0)
-		-- 60fps-friendly frame slice (~35% ponder/live-review, ~50% standard, ~60% foreground search)
+		-- 60fps-friendly frame slice (~45% ponder/live-review, ~60% standard, ~70% foreground search)
 		if type(waited) == "number" and waited > 0 then
 			if waited > 0.025 then waited = 0.025 end
-			local frac = (yieldMax >= 0.015) and 1.45 or ((yieldMax >= 0.008) and 0.95 or 0.35)
+			local frac = (yieldMax >= 0.015) and 2.35 or ((yieldMax >= 0.008) and 1.15 or 0.45)
 			local slice = waited * frac
 			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
 			yieldEvery = slice
 		end
 		nextYield = y1 + yieldEvery
-		if cancelFn and cancelFn() then
+		if T._abortRequested or (cancelFn and cancelFn()) then
 			stopFlag = true
 		end
 	end
@@ -4425,7 +4433,9 @@ for qi = 0, MAXPLY + 4 do
 	T.QUIETS[qi] = {}
 end
 T._wait = 0
-local FEAT = { qchecks = true, razor = false, improving = true, singular = false, lmrhist = true, notimprovingLMR = false, sacsafe = true, matethreat = true, queenthreat = true }
+T._abortRequested = false
+T._inDepth1 = false
+local FEAT = { qchecks = true, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
 function Claude1.tune(p)
 	if p.lmrDiv then T.LMR_DIV = p.lmrDiv end
@@ -4499,8 +4509,11 @@ local function scoreMoves(list, scores, n, ttm, ply, cm)
 			elseif m == cm then
 				sc = 1300000
 			else
-				sc = HISTORY[hbase + SQ64[from] * 64 + SQ64[to]]
-				if flag >= 3 then sc = sc + 300 end
+				local p = board[from]
+				local pstDelta = PSTMG[p][to] - PSTMG[p][from]
+				if side == 2 then pstDelta = -pstDelta end
+				sc = HISTORY[hbase + SQ64[from] * 64 + SQ64[to]] + pstDelta
+				if flag >= 3 then sc = sc + 400 end
 			end
 		end
 		scores[i] = sc
@@ -4615,7 +4628,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 256 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4739,7 +4752,7 @@ local function qsearch(alpha, beta, ply, chk, qd)
 
 	-- first quiescence ply: also try quiet checking moves that do not hang the piece
 	-- O(1) geometric pre-filter avoids 85-90% of wasted makeMove/unmakeMove pairs on non-checking moves
-	if FEAT.qchecks and qd == 0 and not incheck and best < beta and stand + 240 >= alpha and ply < MAXPLY - 4 and ((beta - alpha) > 1 or ply <= 10) then
+	if FEAT.qchecks and qd == 0 and not incheck and best < beta and stand + 240 >= alpha and ply < MAXPLY - 4 and ((beta - alpha) > 1 or ply <= 6) then
 		local ek = (side == 1) and kingSq2 or kingSq1
 		local ekRow = RAYDIR[ek]
 		local knd = PRE.KNDELTA
@@ -4812,7 +4825,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 512 == 0 then
+	if nodes % 256 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4930,7 +4943,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 	end
 
 	-- internal iterative reduction
-	if depth >= 4 and ttm == 0 and not incheck then
+	if ttm == 0 and not incheck and (depth >= 6 or (not isPV and depth >= 4)) then
 		depth = depth - 1
 	end
 
@@ -4995,7 +5008,7 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 			local advPawn = promo == 0 and PTYPE[board[to]] == 1 and (((3 - side == 1) and PRE.R[to] >= 5) or ((3 - side == 2) and PRE.R[to] <= 2))
 			if singular and m == ttm then
 				newDepth = newDepth + 1
-			elseif advPawn and depth >= 2 and ply < 48 then
+			elseif advPawn and (((3 - side == 1) and PRE.R[to] == 6) or ((3 - side == 2) and PRE.R[to] == 1)) and depth >= 2 and ply < 48 then
 				newDepth = newDepth + 1
 			end
 			local skip = false
@@ -5083,19 +5096,21 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 									COUNTER[cmIdx] = m
 								end
 								local hbase = (3 - side == 1) and -64 or 4032
-								local bonus = depth * depth
-								if bonus > 400 then bonus = 400 end
+								local bonus = depth * depth * 12
+								if bonus > 1200 then bonus = 1200 end
 								local hi = hbase + SQ64[from] * 64 + SQ64[to]
-								local v = HISTORY[hi] + bonus
-								if v > 16000 then v = 16000 end
+								local h = HISTORY[hi]
+								local v = h + bonus - (h * bonus) // 16384
+								if v > 16384 then v = 16384 elseif v < -16384 then v = -16384 end
 								HISTORY[hi] = v
 								for j = 1, quietsTried do
 									local qm = quiets[j]
 									local qf = qm % 128
 									local qt = (qm // 128) % 128
 									local qi = hbase + SQ64[qf] * 64 + SQ64[qt]
-									local qv = HISTORY[qi] - bonus
-									if qv < -16000 then qv = -16000 end
+									local qh = HISTORY[qi]
+									local qv = qh - bonus - (qh * bonus) // 16384
+									if qv > 16384 then qv = 16384 elseif qv < -16384 then qv = -16384 end
 									HISTORY[qi] = qv
 								end
 							end
@@ -7060,6 +7075,8 @@ local function searchCore(opts)
 	ttGeneration = ttGeneration + 1
 	nodes = 0
 	T._wait = 0
+	T._abortRequested = false
+	T._inDepth1 = false
 	stopFlag = false
 	selDepth = 0
 	searchStart = clock()
@@ -7116,7 +7133,11 @@ local function searchCore(opts)
 		local iterStart = clock()
 		local entry, score, pv
 
-		if depth >= 4 and prevScore and abs(prevScore) < MATE_BOUND then
+		if depth == 1 then
+			T._inDepth1 = true
+			entry, score, pv = rootWindow(ordered, depth, -INF, INF)
+			T._inDepth1 = false
+		elseif depth >= 4 and prevScore and abs(prevScore) < MATE_BOUND then
 			local delta = T.ASP
 			local alpha, beta = prevScore - delta, prevScore + delta
 			while true do
@@ -7210,7 +7231,7 @@ local function searchCore(opts)
 			end
 			if scoreDrop >= 30 then soft = math.min(soft * 1.6, hardLimit * 0.85) end
 			if changed then soft = math.min(soft * 1.25, hardLimit * 0.85) end
-			local nodeFloor = (softLimit <= 0.24) and 6000 or ((softLimit <= 0.65) and 15000 or 35000)
+			local nodeFloor = (softLimit <= 0.24) and 3500 or ((softLimit <= 0.65) and 7500 or 16000)
 			local enoughWork = (bookMove ~= nil) or (#rootMoves <= 1) or nodes >= nodeFloor or elapsed >= hardLimit * 0.78
 			if enoughWork and elapsed >= soft then
 				result.stop = 'soft'
@@ -7260,8 +7281,8 @@ local function searchCore(opts)
 			local now = clock()
 			local used = now - searchStart
 			local budget = (hardLimit <= 1.0)
-				and math.min(hardLimit * 0.22, math.max(0.02, used * 0.25))
-				or math.min(hardLimit * 0.5, math.max(0.04, used * 0.55))
+				and math.min(hardLimit * 0.26, math.max(0.035, used * 0.28))
+				or math.min(hardLimit * 0.5, math.max(0.06, used * 0.55))
 			local deadline2 = now + budget
 			if deadline2 > searchStart + hardLimit + 0.05 then
 				deadline2 = searchStart + hardLimit + 0.05
@@ -7405,6 +7426,10 @@ end
 ------------------------------------------------------------------------------------------------
 local running = false
 
+function Claude1.requestStop()
+	T._abortRequested = true
+end
+
 function Claude1.isRunning()
 	-- a search whose thread died (no heartbeat for 3 s) no longer counts as running
 	return running and (clock() - lastBeat) < 3
@@ -7417,6 +7442,8 @@ function Claude1.search(opts)
 	running = true
 	lastBeat = clock()
 	local ok, result = pcall(searchCore, opts)
+	T._inDepth1 = false
+	T._abortRequested = false
 	running = false
 	if not ok then
 		return { lines = {}, depth = 0, nodes = 0, elapsed = 0, nps = 0, error = tostring(result) }
@@ -9184,6 +9211,9 @@ function EngineCore.claudeSearch(board, selectedSide, options)
     local isBackground = options.background == true
     if not isBackground then
         EngineCore.foregroundWanted = (EngineCore.foregroundWanted or 0) + 1
+        if Claude1.isRunning() and Claude1.requestStop then
+            Claude1.requestStop()
+        end
     end
 
     local function releaseForeground()
@@ -9222,6 +9252,9 @@ function EngineCore.claudeSearch(board, selectedSide, options)
     local waitStarted = os.clock()
     local maxWait = isBackground and 2.5 or 4.5
     while Claude1.isRunning() or (isBackground and (EngineCore.foregroundWanted or 0) > 0) do
+        if not isBackground and Claude1.isRunning() and Claude1.requestStop then
+            Claude1.requestStop()
+        end
         if combinedCancel() or os.clock() - waitStarted > maxWait then
             releaseForeground()
             return nil
@@ -9261,20 +9294,90 @@ function EngineCore.claudeSearch(board, selectedSide, options)
     return result
 end
 
-function EngineCore.staticRootCandidates(board, selectedSide)
-    local candidates = {}
+function EngineCore.tacticalEmergencySearch(board, selectedSide, maxPly)
+    local rootMoves = EngineCore.orderMoves(board, generateLegalMoves(board, selectedSide), nil, 1, nil)
+    if #rootMoves == 0 then
+        return {}
+    end
+    local plyDepth = math.max(1, math.min(2, tonumber(maxPly) or 2))
     local enemy = opposite(selectedSide)
+    local sliceStart = os.clock()
 
-    for _, move in ipairs(generateLegalMoves(board, selectedSide)) do
-        local nextBoard = move._nextBoard or applyMove(board, move)
+    local function qEval(b, color, alpha, beta, qd)
+        local stand = EngineCore.evaluateBoard(b, color)
+        local relStand = color == "white" and stand or -stand
+        if qd >= 2 then
+            return relStand
+        end
+        if relStand >= beta then
+            return relStand
+        end
+        if relStand > alpha then
+            alpha = relStand
+        end
+        local moves = generateLegalMoves(b, color)
+        if #moves == 0 then
+            return isKingInCheck(b, color) and -(MATE_SCORE - 50 - qd) or 0
+        end
+        local ordered = EngineCore.orderMoves(b, moves, nil, 2, nil)
+        for _, mv in ipairs(ordered) do
+            if mv.capture or mv.promotion then
+                local nb = mv._nextBoard or applyMove(b, mv)
+                local sc = -qEval(nb, opposite(color), -beta, -alpha, qd + 1)
+                if sc >= beta then
+                    return sc
+                end
+                if sc > alpha then
+                    alpha = sc
+                end
+            end
+        end
+        return alpha
+    end
+
+    local function ab(b, color, d, alpha, beta)
+        if d <= 0 then
+            return qEval(b, color, alpha, beta, 0)
+        end
+        local moves = generateLegalMoves(b, color)
+        if #moves == 0 then
+            return isKingInCheck(b, color) and -(MATE_SCORE - (4 - d)) or 0
+        end
+        local ordered = EngineCore.orderMoves(b, moves, nil, d, nil)
+        local best = -MATE_SCORE
+        for _, mv in ipairs(ordered) do
+            local nb = mv._nextBoard or applyMove(b, mv)
+            local sc = -ab(nb, opposite(color), d - 1, -beta, -alpha)
+            if sc > best then
+                best = sc
+            end
+            if sc > alpha then
+                alpha = sc
+            end
+            if alpha >= beta then
+                break
+            end
+        end
+        return best
+    end
+
+    local candidates = {}
+    for i, mv in ipairs(rootMoves) do
+        local nb = mv._nextBoard or applyMove(board, mv)
+        local relScore = -ab(nb, enemy, plyDepth - 1, -MATE_SCORE, MATE_SCORE)
+        local whiteScore = selectedSide == "white" and relScore or -relScore
+        local oppMoves = EngineCore.orderMoves(nb, generateLegalMoves(nb, enemy), nil, 1, nil)
         table.insert(candidates, {
-            move = move,
-            reply = nil,
-            score = EngineCore.evaluateBoard(nextBoard, enemy),
-            depth = 0,
-            provisional = true,
-            provider = "Static",
+            move = mv,
+            reply = oppMoves[1],
+            score = whiteScore,
+            depth = plyDepth,
+            provider = "Claude 6 Gemini (tactical)",
         })
+        if i % 6 == 0 and (os.clock() - sliceStart) > 0.008 then
+            task.wait()
+            sliceStart = os.clock()
+        end
     end
 
     EngineCore.sortCandidates(candidates, selectedSide)
@@ -9286,12 +9389,15 @@ end
 
 function EngineCore.fallbackRootCandidates(board, selectedSide, options)
     options = options or {}
-    local budget = math.max(0.06, (options.deadline or (os.clock() + 0.3)) - os.clock())
+    local budget = math.max(0.18, (options.deadline or (os.clock() + 0.45)) - os.clock())
 
     local result = EngineCore.claudeSearch(board, selectedSide, {
         timeLimit = budget,
-        maxDepth = 10,
+        softLimit = math.max(0.10, budget * 0.6),
+        minDepth = 2,
+        maxDepth = 12,
         multiPV = TOP_MOVE_COUNT,
+        useBook = false,
         cancelCheck = options.cancelCheck,
         qchecks = false,
         singular = false,
@@ -9299,10 +9405,10 @@ function EngineCore.fallbackRootCandidates(board, selectedSide, options)
 
     local candidates = {}
     if result and result.lines and #result.lines > 0 then
-        candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines)
+        candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines, "Claude 6 Gemini Edition")
     end
-    if #candidates == 0 then
-        candidates = EngineCore.staticRootCandidates(board, selectedSide)
+    if #candidates == 0 and not (options.cancelCheck and options.cancelCheck()) then
+        candidates = EngineCore.tacticalEmergencySearch(board, selectedSide, 2)
     end
     return candidates
 end
@@ -9501,24 +9607,26 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
     end
 
     local neededLines = math.min(lineCount, #rootMoves)
-    if result and result.lines and #candidates < neededLines then
-        local mapped = {}
-        for _, candidate in ipairs(candidates) do
-            mapped[moveToCoordinates(candidate.move)] = true
-        end
-        local rejected = {}
-        for _, line in ipairs(result.lines) do
-            if not mapped[line.uci] then
-                table.insert(rejected, line.uci)
+    if #candidates < neededLines and not cancelled() then
+        if result and result.lines and #result.lines > 0 then
+            local mapped = {}
+            for _, candidate in ipairs(candidates) do
+                mapped[moveToCoordinates(candidate.move)] = true
             end
+            local rejected = {}
+            for _, line in ipairs(result.lines) do
+                if not mapped[line.uci] then
+                    table.insert(rejected, line.uci)
+                end
+            end
+            EngineCore.logEvent("INPUT MISMATCH: engine moves rejected by the game rules: " .. table.concat(rejected, " ")
+                .. " | fen " .. EngineCore.boardToFen(board, selectedSide))
         end
-        EngineCore.logEvent("INPUT MISMATCH: engine moves rejected by the game rules: " .. table.concat(rejected, " ")
-            .. " | fen " .. EngineCore.boardToFen(board, selectedSide))
         local safeFen = (string.gsub(EngineCore.boardToFen(board, selectedSide), "^(%S+ %S+) %S+ %S+ (.*)$", "%1 - - %2"))
         local retry = EngineCore.claudeSearch(board, selectedSide, {
             fen = safeFen,
-            timeLimit = math.min(hardLimit, 1.0), softLimit = math.min(softLimit, 0.4),
-            maxDepth = mode.maxDepth, multiPV = lineCount, style = style, useBook = false,
+            timeLimit = math.min(math.max(hardLimit, 0.35), 1.0), softLimit = math.min(math.max(softLimit, 0.18), 0.45),
+            minDepth = 1, maxDepth = mode.maxDepth, multiPV = lineCount, style = style, useBook = false,
             qchecks = mode.qchecks, singular = mode.singular, cancelCheck = cancelCheck,
         })
         if retry and retry.lines and #retry.lines > 0 then
@@ -9531,26 +9639,11 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         end
     end
 
-    local wanted = math.min(lineCount, #rootMoves)
-    if #candidates < wanted then
-        local used = {}
-        for _, candidate in ipairs(candidates) do
-            used[EngineCore.moveKey(candidate.move)] = true
-        end
-        for _, candidate in ipairs(EngineCore.staticRootCandidates(board, selectedSide)) do
-            if #candidates >= wanted then
-                break
-            end
-            local key = EngineCore.moveKey(candidate.move)
-            if not used[key] then
-                used[key] = true
-                table.insert(candidates, candidate)
-            end
-        end
-        if not result or not result.lines or #result.lines == 0 then
-            provider = (EngineCore.remoteEngineEnabled and EngineCore.remoteLastError)
-                and ("Static fallback (" .. tostring(EngineCore.remoteLastError) .. ")")
-                or "Static fallback"
+    if #candidates == 0 and not cancelled() then
+        local tactical = EngineCore.tacticalEmergencySearch(board, selectedSide, 2)
+        if #tactical > 0 then
+            candidates = tactical
+            provider = tactical[1].provider or "Claude 6 Gemini (tactical)"
         end
     end
 
@@ -15449,13 +15542,13 @@ local function runAnalysis(generation)
             return
         end
 
-        setStatus("Opening book move was rejected by safety check; using verified local fallback.", THEME.warning)
+        setStatus("Opening book move was rejected by safety check; running full local search.", THEME.warning)
         filteredCandidates = EngineCore.fallbackRootCandidates(board, analysisSide, {
-            deadline = os.clock() + math.min(0.90, math.max(0.35, ENGINE_MODES[analysisMode].timeLimit * 0.12)),
+            deadline = os.clock() + math.min(1.10, math.max(0.45, ENGINE_MODES[analysisMode].timeLimit * 0.16)),
             cancelCheck = analysisCancelled,
         })
         searchInfo.book = false
-        searchInfo.provider = "Book safety fallback"
+        searchInfo.provider = (filteredCandidates[1] and filteredCandidates[1].provider) or "Claude 6 Gemini Edition"
     end
 
     local fastSafety = (analysisMode == "Instant") or (type(analysisClock) == "number" and analysisClock > 0 and analysisClock < 35)
@@ -15470,7 +15563,7 @@ local function runAnalysis(generation)
         MobileSupport.analyzeButton.Text = "RECOVERING SAFE MOVE..."
         setStatus("Top engine lines failed verification — checking additional legal moves.", THEME.warning)
         local recoveryCandidates = EngineCore.fallbackRootCandidates(board, analysisSide, {
-            deadline = os.clock() + math.min(1.10, math.max(0.45, ENGINE_MODES[analysisMode].timeLimit * 0.14)),
+            deadline = os.clock() + math.min(1.25, math.max(0.50, ENGINE_MODES[analysisMode].timeLimit * 0.18)),
             cancelCheck = analysisCancelled,
         })
         local recoverySafe, recoveryRejected, recoveryCancelled =
@@ -15484,7 +15577,7 @@ local function runAnalysis(generation)
         if #recoverySafe > 0 then
             safeCandidates = recoverySafe
             searchInfo = searchInfo or {}
-            searchInfo.provider = "Verified local fallback"
+            searchInfo.provider = (recoverySafe[1] and recoverySafe[1].provider) or "Claude 6 Gemini Edition"
             searchInfo.recovered = true
         end
     end
