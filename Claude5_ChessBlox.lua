@@ -6622,11 +6622,16 @@ end
 -- ============================================================================
 -- ChessTables Registry & TableState / GetAll Synchronization
 -- ============================================================================
+ChessBloxAdapter.pendingModels = ChessBloxAdapter.pendingModels or {}
+
 function ChessBloxAdapter.computeTableGeometry(tbl)
     if not tbl or not tbl.board or not tbl.board.Parent then
         return
     end
     local board = tbl.board
+    if (not tbl.squares or not tbl.squares.Parent) and tbl.model then
+        tbl.squares = tbl.model:FindFirstChild("Squares")
+    end
     local squares = tbl.squares
     local surfaceY = board.Size.Y / 2 + 0.02
     if squares then
@@ -6639,22 +6644,68 @@ function ChessBloxAdapter.computeTableGeometry(tbl)
     tbl.surface = surfaceY
 end
 
-function ChessBloxAdapter.registerTableModel(model)
-    if not model or not model:IsA("Model") then
-        return
+function ChessBloxAdapter.registerTableModel(model, allowWait)
+    if not model or not model:IsA("Model") or not model.Parent then
+        return nil
     end
+    if allowWait then
+        if ChessBloxAdapter.pendingModels[model] then
+            return nil
+        end
+        ChessBloxAdapter.pendingModels[model] = true
+        task.spawn(function()
+            local deadline = os.clock() + 12
+            local rawId = model:GetAttribute("TableId")
+            while alive() and model.Parent and not rawId and os.clock() < deadline do
+                task.wait(0.1)
+                rawId = model:GetAttribute("TableId")
+            end
+            local board = model:FindFirstChild("Board") or (model.Parent and model:WaitForChild("Board", 10))
+            local squares = model:FindFirstChild("Squares") or (model.Parent and model:WaitForChild("Squares", 6))
+            ChessBloxAdapter.pendingModels[model] = nil
+            if not alive() or not model.Parent then
+                return
+            end
+            local tableId = tonumber(rawId) or rawId
+            if not tableId or not board or not board:IsA("BasePart") then
+                return
+            end
+            local tbl = ChessBloxAdapter.tables[tableId]
+            if not tbl or tbl.model ~= model then
+                tbl = {
+                    id = tableId,
+                    model = model,
+                    board = board,
+                    squares = squares,
+                    sq = model:GetAttribute("SquareSize") or 0.375,
+                    surface = board.Size.Y / 2 + 0.02,
+                    whiteSeat = model:FindFirstChild("WhiteSeat"),
+                    blackSeat = model:FindFirstChild("BlackSeat"),
+                }
+                ChessBloxAdapter.tables[tableId] = tbl
+            else
+                tbl.board = board
+                tbl.squares = squares or tbl.squares
+            end
+            ChessBloxAdapter.computeTableGeometry(tbl)
+        end)
+        return nil
+    end
+
     local rawId = model:GetAttribute("TableId")
     local tableId = tonumber(rawId) or rawId
     if not tableId then
-        return
+        return nil
     end
-    if ChessBloxAdapter.tables[tableId] and ChessBloxAdapter.tables[tableId].model == model then
-        return
+    local existing = ChessBloxAdapter.tables[tableId]
+    if existing and existing.model == model and existing.board and existing.board.Parent then
+        ChessBloxAdapter.computeTableGeometry(existing)
+        return existing
     end
     local board = model:FindFirstChild("Board")
     local squares = model:FindFirstChild("Squares")
     if not board or not board:IsA("BasePart") then
-        return
+        return nil
     end
     local tbl = {
         id = tableId,
@@ -6668,6 +6719,35 @@ function ChessBloxAdapter.registerTableModel(model)
     }
     ChessBloxAdapter.computeTableGeometry(tbl)
     ChessBloxAdapter.tables[tableId] = tbl
+    return tbl
+end
+
+function ChessBloxAdapter.ensureTableRegistered(tableId, hintModel)
+    local existing = tableId and ChessBloxAdapter.tables[tableId]
+    if existing and existing.board and existing.board.Parent then
+        ChessBloxAdapter.computeTableGeometry(existing)
+        return existing
+    end
+    if hintModel and hintModel.Parent then
+        local reg = ChessBloxAdapter.registerTableModel(hintModel, false)
+        if reg then return reg end
+        ChessBloxAdapter.registerTableModel(hintModel, true)
+    end
+    if tableId then
+        for _, child in ipairs(ChessTablesFolder:GetChildren()) do
+            if child:IsA("Model") then
+                local rawId = child:GetAttribute("TableId")
+                local cid = tonumber(rawId) or rawId
+                if cid == tableId then
+                    local reg = ChessBloxAdapter.registerTableModel(child, false)
+                    if reg then return reg end
+                    ChessBloxAdapter.registerTableModel(child, true)
+                    break
+                end
+            end
+        end
+    end
+    return tableId and ChessBloxAdapter.tables[tableId] or nil
 end
 
 function ChessBloxAdapter.ingestTableState(rawTableId, data)
@@ -6692,16 +6772,17 @@ function ChessBloxAdapter.ingestTableState(rawTableId, data)
 end
 
 for _, child in ipairs(ChessTablesFolder:GetChildren()) do
-    ChessBloxAdapter.registerTableModel(child)
+    if not ChessBloxAdapter.registerTableModel(child, false) then
+        ChessBloxAdapter.registerTableModel(child, true)
+    end
 end
 trackConnection(ChessTablesFolder.ChildAdded:Connect(function(child)
-    task.defer(function()
-        if alive() then
-            ChessBloxAdapter.registerTableModel(child)
-        end
-    end)
+    if alive() then
+        ChessBloxAdapter.registerTableModel(child, true)
+    end
 end))
 trackConnection(ChessTablesFolder.ChildRemoved:Connect(function(child)
+    ChessBloxAdapter.pendingModels[child] = nil
     local rawId = child:GetAttribute("TableId")
     local tableId = tonumber(rawId) or rawId
     local entry = tableId and ChessBloxAdapter.tables[tableId]
@@ -6751,19 +6832,19 @@ function ChessBloxAdapter.findSeatColorAndTable()
             local tableId = tonumber(rawId) or rawId
             local seatColor = seat:GetAttribute("ChessColor") or seat:GetAttribute("Color")
             if seatColor == 1 or seat.Name == "WhiteSeat" then
-                return tableId, "white"
+                return tableId, "white", model
             elseif seatColor == -1 or seat.Name == "BlackSeat" then
-                return tableId, "black"
+                return tableId, "black", model
             end
-            return tableId, nil
+            return tableId, nil, model
         end
     end
-    return nil, nil
+    return nil, nil, nil
 end
 
 function ChessBloxAdapter.getSession()
     local b2d = ChessBloxAdapter.readBoard2DApiState()
-    local seatTableId, seatColor = ChessBloxAdapter.findSeatColorAndTable()
+    local seatTableId, seatColor, seatModel = ChessBloxAdapter.findSeatColorAndTable()
     local myUserId = LocalPlayer.UserId
 
     local activeTableId = nil
@@ -6897,7 +6978,7 @@ function ChessBloxAdapter.getSession()
         viewPly = nil,
         sans = sans,
         data = cached,
-        tableObj = ChessBloxAdapter.tables[activeTableId],
+        tableObj = ChessBloxAdapter.ensureTableRegistered(activeTableId, seatModel),
     }
 end
 
@@ -7395,57 +7476,142 @@ local function make3DPart(parent, name, size, cframe, color, transparency, mater
     return part
 end
 
+local function attachAlwaysOnTopBox(part, color, transparency, zIndex)
+    local ok, adorn = pcall(function()
+        local box = Instance.new("BoxHandleAdornment")
+        box.Name = "AlwaysOnTopAdorn"
+        box.Adornee = part
+        box.Size = part.Size
+        box.Color3 = color
+        box.Transparency = transparency
+        box.AlwaysOnTop = true
+        box.ZIndex = zIndex or 4
+        box.Parent = part
+        return box
+    end)
+    return ok and adorn or nil
+end
+
 function ChessBloxAdapter.draw3DSquareHighlight(parent, tbl, algSq, color, transparency, name, lift)
-    local cf = ChessBloxAdapter.squareCF(tbl, algSq, lift or 0.008)
+    local cf = ChessBloxAdapter.squareCF(tbl, algSq, lift or 0.012)
     if not cf then return end
-    local sz = (tbl.sq or 0.375) * 0.94
-    make3DPart(parent, name or "SqHL", Vector3.new(sz, 0.012, sz), cf, color, transparency or 0.42, Enum.Material.SmoothPlastic)
+    local sz = (tbl.sq or 0.375) * 0.96
+    local part = make3DPart(parent, name or "SqHL", Vector3.new(sz, 0.008, sz), cf, color, transparency or 0.44, Enum.Material.SmoothPlastic)
+    attachAlwaysOnTopBox(part, color, math.clamp((transparency or 0.44) + 0.30, 0.55, 0.86), 2)
+
+    local sgui = Instance.new("SurfaceGui")
+    sgui.Name = "SqBorderGui"
+    sgui.Face = Enum.NormalId.Top
+    sgui.LightInfluence = 0
+    sgui.Brightness = 1.6
+    sgui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+    sgui.CanvasSize = Vector2.new(100, 100)
+    sgui.Adornee = part
+    sgui.Parent = part
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.fromScale(1, 1)
+    frame.BackgroundColor3 = color
+    frame.BackgroundTransparency = 0.74
+    frame.BorderSizePixel = 0
+    frame.Parent = sgui
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color
+    stroke.Thickness = 6
+    stroke.Transparency = 0.12
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Parent = frame
+    return part
 end
 
 function ChessBloxAdapter.draw3DArrow(parent, tbl, fromSq, toSq, color, transparency, widthScale, lift, name)
-    local cfFrom = ChessBloxAdapter.squareCF(tbl, fromSq, lift or 0.028)
-    local cfTo = ChessBloxAdapter.squareCF(tbl, toSq, lift or 0.028)
-    if not cfFrom or not cfTo then return end
-    local pFrom = cfFrom.Position
-    local pTo = cfTo.Position
-    local delta = pTo - pFrom
-    local dist = delta.Magnitude
-    if dist < 0.05 then return end
-
-    local sq = tbl.sq or 0.375
-    local dir = delta.Unit
+    local ff, fr = squareCoordinates(fromSq)
+    local tf, tr = squareCoordinates(toSq)
+    if not ff or not tf then return end
     local up = tbl.board.CFrame.UpVector
-    local right = dir:Cross(up)
-    if right.Magnitude < 0.001 then return end
-    right = right.Unit
+    local sq = tbl.sq or 0.375
+    local useLift = lift or 0.032
 
-    local w = sq * (widthScale or 0.16)
+    local pts = {}
+    local cfStart = ChessBloxAdapter.squareCF(tbl, fromSq, useLift)
+    if not cfStart then return end
+    table.insert(pts, cfStart.Position)
+
+    local df, dr = tf - ff, tr - fr
+    if (math.abs(df) == 1 and math.abs(dr) == 2) or (math.abs(df) == 2 and math.abs(dr) == 1) then
+        local elbowAlg = (math.abs(dr) == 2)
+            and squareName(ff, tr)
+            or squareName(tf, fr)
+        local cfElbow = ChessBloxAdapter.squareCF(tbl, elbowAlg, useLift)
+        if cfElbow then
+            table.insert(pts, cfElbow.Position)
+        end
+    end
+
+    local cfEnd = ChessBloxAdapter.squareCF(tbl, toSq, useLift)
+    if not cfEnd then return end
+    table.insert(pts, cfEnd.Position)
+
+    local w = sq * (widthScale or 0.18)
     local h = 0.016
-    local headLen = sq * 0.30
-    local tailStart = pFrom + dir * (sq * 0.14)
-    local tipEnd = pTo - dir * (sq * 0.06)
-    local shaftEnd = tipEnd - dir * (headLen * 0.52)
-    local shaftLen = math.max(0.05, (shaftEnd - tailStart).Magnitude)
-    local shaftMid = (tailStart + shaftEnd) * 0.5
-    local lookCF = CFrame.fromMatrix(shaftMid, right, up, -dir)
-    make3DPart(parent, (name or "Arrow") .. "_Shaft", Vector3.new(w, h, shaftLen), lookCF, color, transparency or 0.14, Enum.Material.Neon)
+    local headLen = sq * 0.36
+    local headW = sq * 0.44
+    local adornAlpha = math.clamp((transparency or 0.14) + 0.14, 0.18, 0.55)
 
-    -- Two angled chevron wings forming a crisp arrowhead
-    local wingLen = sq * 0.28
-    local wingW = w * 0.95
-    for side = -1, 1, 2 do
-        local angleRad = side * math.rad(142)
-        local wingDir = (dir * math.cos(angleRad) + right * math.sin(angleRad)).Unit
-        local wingRight = wingDir:Cross(up).Unit
-        local wingMid = tipEnd + wingDir * (wingLen * 0.48)
-        local wingCF = CFrame.fromMatrix(wingMid, wingRight, up, -wingDir)
-        make3DPart(parent, (name or "Arrow") .. (side == 1 and "_R" or "_L"), Vector3.new(wingW, h, wingLen), wingCF, color, transparency or 0.14, Enum.Material.Neon)
+    for segIdx = 1, #pts - 1 do
+        local pA = pts[segIdx]
+        local pB = pts[segIdx + 1]
+        local delta = pB - pA
+        local dist = delta.Magnitude
+        if dist >= 0.02 then
+            local isLast = (segIdx == #pts - 1)
+            local dir = delta.Unit
+            local right = dir:Cross(up)
+            if right.Magnitude >= 0.001 then
+                right = right.Unit
+                local segStart = (segIdx == 1) and (pA + dir * (sq * 0.14)) or (pA - dir * (w * 0.48))
+                local segEnd = isLast and (pB - dir * (headLen * 0.68)) or (pB + dir * (w * 0.48))
+                local segLen = math.max(0.02, (segEnd - segStart).Magnitude)
+                local segMid = (segStart + segEnd) * 0.5
+                local segCF = CFrame.fromMatrix(segMid, right, up, -dir)
+                local shaft = make3DPart(parent, (name or "Arrow") .. "_Shaft" .. segIdx, Vector3.new(w, h, segLen), segCF, color, transparency or 0.12, Enum.Material.Neon)
+                attachAlwaysOnTopBox(shaft, color, adornAlpha, 4)
+
+                if isLast then
+                    local tipCenter = segEnd + dir * (headLen * 0.46)
+                    local leftCF = CFrame.fromMatrix(tipCenter - right * (headW / 4), up, -right, -dir)
+                    local rightCF = CFrame.fromMatrix(tipCenter + right * (headW / 4), -up, right, -dir)
+                    local wingSize = Vector3.new(h, headW / 2, headLen)
+
+                    for side, wcf in ipairs({ leftCF, rightCF }) do
+                        local wedge = Instance.new("WedgePart")
+                        wedge.Name = (name or "Arrow") .. "_Head" .. side
+                        wedge.Anchored = true
+                        wedge.CanCollide = false
+                        wedge.CanQuery = false
+                        wedge.CanTouch = false
+                        wedge.CastShadow = false
+                        wedge.Massless = true
+                        wedge.Material = Enum.Material.Neon
+                        wedge.Color = color
+                        wedge.Transparency = transparency or 0.12
+                        wedge.Size = wingSize
+                        wedge.CFrame = wcf
+                        wedge.Parent = parent
+                    end
+                    -- Crisp AlwaysOnTop head diamond indicator so arrowhead reads cleanly through tall foreground pieces
+                    local headTag = make3DPart(parent, (name or "Arrow") .. "_HeadCore", Vector3.new(w * 1.6, h, w * 1.6), CFrame.fromMatrix(segEnd + dir * (headLen * 0.25), right, up, -dir) * CFrame.Angles(0, math.rad(45), 0), color, transparency or 0.12, Enum.Material.Neon)
+                    attachAlwaysOnTopBox(headTag, color, adornAlpha, 5)
+                end
+            end
+        end
     end
 end
 
 function ChessBloxAdapter.draw3DPremove(parent, tbl, fromSq, toSq)
-    local cfFrom = ChessBloxAdapter.squareCF(tbl, fromSq, 0.036)
-    local cfTo = ChessBloxAdapter.squareCF(tbl, toSq, 0.036)
+    local cfFrom = ChessBloxAdapter.squareCF(tbl, fromSq, 0.040)
+    local cfTo = ChessBloxAdapter.squareCF(tbl, toSq, 0.040)
     if not cfFrom or not cfTo then return end
     local delta = cfTo.Position - cfFrom.Position
     local dist = delta.Magnitude
@@ -7457,11 +7623,11 @@ function ChessBloxAdapter.draw3DPremove(parent, tbl, fromSq, toSq)
     local right = dir:Cross(up).Unit
     local color = EngineCore.PREMOVE_COLOR
 
-    ChessBloxAdapter.draw3DSquareHighlight(parent, tbl, toSq, color, 0.45, "Premove3D_To", 0.012)
+    ChessBloxAdapter.draw3DSquareHighlight(parent, tbl, toSq, color, 0.42, "Premove3D_To", 0.014)
 
     local dash = sq * 0.22
     local gap = sq * 0.14
-    local w = sq * 0.12
+    local w = sq * 0.13
     local startPt = cfFrom.Position + dir * (sq * 0.16)
     local endPt = cfTo.Position - dir * (sq * 0.24)
     local span = math.max(0.05, (endPt - startPt).Magnitude)
@@ -7469,26 +7635,29 @@ function ChessBloxAdapter.draw3DPremove(parent, tbl, fromSq, toSq)
     for i = 0, count - 1 do
         local cPos = startPt + dir * (i * (dash + gap) + dash * 0.5)
         local dCF = CFrame.fromMatrix(cPos, right, up, -dir)
-        make3DPart(parent, "PremoveDash_" .. i, Vector3.new(w, 0.016, dash), dCF, color, 0.08, Enum.Material.Neon)
+        local dPart = make3DPart(parent, "PremoveDash_" .. i, Vector3.new(w, 0.016, dash), dCF, color, 0.08, Enum.Material.Neon)
+        attachAlwaysOnTopBox(dPart, color, 0.25, 4)
     end
     local tipPos = cfTo.Position - dir * (sq * 0.06)
-    local wingLen = sq * 0.24
+    local wingLen = sq * 0.26
     for side = -1, 1, 2 do
         local a = side * math.rad(142)
         local wd = (dir * math.cos(a) + right * math.sin(a)).Unit
         local wr = wd:Cross(up).Unit
         local wcf = CFrame.fromMatrix(tipPos + wd * (wingLen * 0.48), wr, up, -wd)
-        make3DPart(parent, "PremoveHead_" .. side, Vector3.new(w, 0.016, wingLen), wcf, color, 0.08, Enum.Material.Neon)
+        local wPart = make3DPart(parent, "PremoveHead_" .. side, Vector3.new(w, 0.016, wingLen), wcf, color, 0.08, Enum.Material.Neon)
+        attachAlwaysOnTopBox(wPart, color, 0.25, 4)
     end
 end
 
-function ChessBloxAdapter.draw3DBillboard(parent, tbl, algSq, text, bgColor, textColor, heightStuds, sizePx, pillWidthPx, name)
-    local cf = ChessBloxAdapter.squareCF(tbl, algSq, heightStuds or 0.28)
+function ChessBloxAdapter.draw3DBillboard(parent, tbl, algSq, text, bgColor, textColor, heightStuds, sizePx, pillWidthPx, name, borderColor)
+    local cf = ChessBloxAdapter.squareCF(tbl, algSq, heightStuds or 0.34)
     if not cf then return end
     local anchor = make3DPart(parent, name or "BBAnchor", Vector3.new(0.05, 0.05, 0.05), cf, bgColor, 1, Enum.Material.SmoothPlastic)
     local bb = Instance.new("BillboardGui")
     bb.Name = "Billboard"
     bb.AlwaysOnTop = true
+    bb.MaxDistance = 120
     bb.Size = UDim2.fromOffset(pillWidthPx or sizePx or 24, sizePx or 24)
     bb.Adornee = anchor
     bb.Parent = anchor
@@ -7496,16 +7665,16 @@ function ChessBloxAdapter.draw3DBillboard(parent, tbl, algSq, text, bgColor, tex
     local box = Instance.new("Frame")
     box.Size = UDim2.fromScale(1, 1)
     box.BackgroundColor3 = bgColor
-    box.BackgroundTransparency = 0.06
+    box.BackgroundTransparency = 0.08
     box.BorderSizePixel = 0
     box.Parent = bb
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(1, 0)
     corner.Parent = box
     local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.new(1, 1, 1)
-    stroke.Thickness = 1.2
-    stroke.Transparency = 0.25
+    stroke.Color = borderColor or Color3.new(1, 1, 1)
+    stroke.Thickness = 1.6
+    stroke.Transparency = 0.15
     stroke.Parent = box
 
     local lbl = Instance.new("TextLabel")
@@ -7517,10 +7686,10 @@ function ChessBloxAdapter.draw3DBillboard(parent, tbl, algSq, text, bgColor, tex
     lbl.TextScaled = true
     lbl.Parent = box
     local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0.12, 0)
-    pad.PaddingRight = UDim.new(0.12, 0)
-    pad.PaddingTop = UDim.new(0.12, 0)
-    pad.PaddingBottom = UDim.new(0.12, 0)
+    pad.PaddingLeft = UDim.new(0.10, 0)
+    pad.PaddingRight = UDim.new(0.10, 0)
+    pad.PaddingTop = UDim.new(0.10, 0)
+    pad.PaddingBottom = UDim.new(0.10, 0)
     pad.Parent = lbl
     return anchor
 end
@@ -12290,6 +12459,28 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
     candidates = candidates or {}
     local previewed = candidates[previewIndex or 1]
 
+    -- Helper to format concise 3D Billboard move tag (e.g., "➤ Nf3 +1.42")
+    local function formatMoveBillboard(cand, rankPrefix)
+        local mv = cand and cand.move
+        if not mv then return "" end
+        local san = (lastBoard and moveToNotation(lastBoard, mv)) or (tostring(mv.from or "") .. "→" .. tostring(mv.to or ""))
+        local sc = tonumber(cand.score) or 0
+        local side = (mv.piece and mv.piece.color) or EngineCore.lastAnalysisSide or "white"
+        local own = side == "white" and sc or -sc
+        local evStr
+        if math.abs(own) >= MATE_SCORE - 100 then
+            evStr = own > 0 and "MATE" or "-M"
+        elseif math.abs(own) < 5 then
+            evStr = "0.0"
+        else
+            evStr = string.format("%+.1f", own / 100)
+        end
+        if rankPrefix then
+            return string.format("#%d %s %s", rankPrefix, san, evStr)
+        end
+        return string.format("➤ %s  %s", san, evStr)
+    end
+
     -- Highlight source and destination of the currently previewed candidate
     if highlightsEnabled and previewed and previewed.move then
         local fromSq, toSq = EngineCore.resolveArrowSquares(previewed.move, lastBoard)
@@ -12302,15 +12493,15 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
             end
         elseif can3D then
             if fromSq then
-                ChessBloxAdapter.draw3DSquareHighlight(folder3D, tbl, fromSq, THEME.source, 0.44, "SrcHL3D", 0.008)
+                ChessBloxAdapter.draw3DSquareHighlight(folder3D, tbl, fromSq, THEME.source, 0.40, "SrcHL3D", 0.012)
             end
             if toSq then
-                ChessBloxAdapter.draw3DSquareHighlight(folder3D, tbl, toSq, THEME.destination, 0.36, "DstHL3D", 0.010)
+                ChessBloxAdapter.draw3DSquareHighlight(folder3D, tbl, toSq, THEME.destination, 0.34, "DstHL3D", 0.014)
             end
         end
     end
 
-    -- Draw move arrows (either 2D Board2D or 3D Workspace table)
+    -- Draw move arrows (either 2D Board2D or 3D Workspace table with AlwaysOnTop + Billboard tags)
     if arrowEnabled then
         local colors = { THEME.success, THEME.accent2, THEME.warning }
         local multi = EngineCore.multiArrowEnabled and not EngineCore.bestMoveOnly
@@ -12326,8 +12517,10 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
                             EngineCore.draw2DMoveArrow(boardFrame, overlay, flipped, fromSq, toSq, colors[index], index == 1 and 0.10 or 0.24, 100 + (4 - index), "RankArrow" .. index)
                             EngineCore.drawRankBadge(boardFrame, overlay, flipped, index, toSq, colors[index])
                         elseif can3D then
-                            ChessBloxAdapter.draw3DArrow(folder3D, tbl, fromSq, toSq, colors[index], index == 1 and 0.12 or 0.28, index == 1 and 0.16 or 0.12, 0.024 + (4 - index) * 0.005, "RankArrow3D_" .. index)
-                            ChessBloxAdapter.draw3DBillboard(folder3D, tbl, toSq, tostring(index), colors[index], Color3.new(0.06, 0.06, 0.08), 0.24, 20, 20, "RankBadge3D_" .. index)
+                            ChessBloxAdapter.draw3DArrow(folder3D, tbl, fromSq, toSq, colors[index], index == 1 and 0.10 or 0.24, index == 1 and 0.18 or 0.13, 0.028 + (4 - index) * 0.006, "RankArrow3D_" .. index)
+                            local labelTxt = formatMoveBillboard(cand, index)
+                            local pillW = math.max(58, #labelTxt * 7 + 16)
+                            ChessBloxAdapter.draw3DBillboard(folder3D, tbl, toSq, labelTxt, Color3.fromRGB(16, 19, 28), Color3.new(1, 1, 1), 0.34 + (4 - index) * 0.12, 20, pillW, "RankBadge3D_" .. index, colors[index])
                         end
                     end
                 end
@@ -12338,9 +12531,20 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
                 if can2D then
                     EngineCore.draw2DMoveArrow(boardFrame, overlay, flipped, fromSq, toSq, colors[1], 0.12, 104, "BestArrow")
                 elseif can3D then
-                    ChessBloxAdapter.draw3DArrow(folder3D, tbl, fromSq, toSq, colors[1], 0.12, 0.17, 0.028, "BestArrow3D")
+                    ChessBloxAdapter.draw3DArrow(folder3D, tbl, fromSq, toSq, colors[1], 0.10, 0.19, 0.032, "BestArrow3D")
+                    local tagText = formatMoveBillboard(previewed)
+                    local pillW = math.max(66, #tagText * 7.2 + 18)
+                    ChessBloxAdapter.draw3DBillboard(folder3D, tbl, toSq, tagText, Color3.fromRGB(16, 19, 28), Color3.new(1, 1, 1), 0.42, 22, pillW, "BestMoveTag3D", colors[1])
                 end
             end
+        end
+    elseif can3D and previewed and previewed.move then
+        -- Even if arrows are toggled off, still show a clean Billboard tag over destination when highlights are enabled
+        local fromSq, toSq = EngineCore.resolveArrowSquares(previewed.move, lastBoard)
+        if highlightsEnabled and toSq then
+            local tagText = formatMoveBillboard(previewed)
+            local pillW = math.max(66, #tagText * 7.2 + 18)
+            ChessBloxAdapter.draw3DBillboard(folder3D, tbl, toSq, tagText, Color3.fromRGB(16, 19, 28), Color3.new(1, 1, 1), 0.42, 22, pillW, "BestMoveTag3D", THEME.success)
         end
     end
 
@@ -12353,7 +12557,7 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
                 EngineCore.drawPremoveOverlay(boardFrame, overlay, flipped, fromSq, toSq)
             elseif can3D then
                 ChessBloxAdapter.draw3DPremove(folder3D, tbl, fromSq, toSq)
-                ChessBloxAdapter.draw3DBillboard(folder3D, tbl, toSq, "PREMOVE", EngineCore.PREMOVE_COLOR, Color3.new(1, 1, 1), 0.36, 18, 60, "PremoveTag3D")
+                ChessBloxAdapter.draw3DBillboard(folder3D, tbl, toSq, "PREMOVE", Color3.fromRGB(28, 16, 18), Color3.new(1, 1, 1), 0.36, 18, 66, "PremoveTag3D", EngineCore.PREMOVE_COLOR)
             end
         end
     end
@@ -12366,7 +12570,7 @@ function EngineCore.renderBoardEffects(sessionCtx, candidates, previewIndex)
         elseif can3D and tag.uci and #tag.uci >= 4 then
             local bgCol = tag.warm and Color3.fromRGB(217, 119, 87) or Color3.fromRGB(122, 162, 247)
             local wPx = math.max(92, #tag.text * 6.4 + 16)
-            ChessBloxAdapter.draw3DBillboard(folder3D, tbl, string.sub(tag.uci, 1, 2), tag.text, bgCol, Color3.new(0.07, 0.06, 0.08), 0.44, 18, wPx, "OpeningTag3D")
+            ChessBloxAdapter.draw3DBillboard(folder3D, tbl, string.sub(tag.uci, 1, 2), tag.text, Color3.fromRGB(16, 19, 28), Color3.new(1, 1, 1), 0.56, 18, wPx, "OpeningTag3D", bgCol)
         end
     end
 end
@@ -14949,7 +15153,7 @@ task.spawn(function()
                         math.floor(bf.AbsoluteSize.X + 0.5),
                         math.floor(bf.AbsoluteSize.Y + 0.5),
                         tostring(flippedNow))
-                    or ("3d:" .. tostring(session and session.tableId or "none") .. ":" .. tostring(flippedNow))
+                    or ("3d:" .. tostring(session and session.tableId or "none") .. ":" .. tostring(session ~= nil and session.tableObj ~= nil) .. ":" .. tostring(flippedNow))
                 if geomKey ~= ChessBloxAdapter.lastBoardGeomKey then
                     ChessBloxAdapter.lastBoardGeomKey = geomKey
                     EngineCore.ReviewSystem.syncBoardForCurrentPly()
@@ -15111,7 +15315,7 @@ task.spawn(function()
                     math.floor(bf.AbsoluteSize.X + 0.5),
                     math.floor(bf.AbsoluteSize.Y + 0.5),
                     tostring(flippedNow))
-                or ("3d:" .. tostring(session and session.tableId or "none") .. ":" .. tostring(flippedNow))
+                or ("3d:" .. tostring(session and session.tableId or "none") .. ":" .. tostring(session ~= nil and session.tableObj ~= nil) .. ":" .. tostring(flippedNow))
             if geomKey ~= ChessBloxAdapter.lastBoardGeomKey then
                 ChessBloxAdapter.lastBoardGeomKey = geomKey
                 if EngineCore.ReviewSystem and EngineCore.ReviewSystem.active then
