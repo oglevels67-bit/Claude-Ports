@@ -1,0 +1,265 @@
+local TweenService = game:GetService("TweenService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local ContentProvider = game:GetService("ContentProvider")
+local SoundService = game:GetService("SoundService")
+local Players = game:GetService("Players")
+
+local ENGINES = {
+	[130878180532794] = {
+		name = "RoChess",
+		url = "https://raw.githubusercontent.com/oglevels67-bit/Claude-Ports/main/Claude5_RoChess.lua",
+	},
+	[80635699394381] = {
+		name = "ChessBlox",
+		url = "https://raw.githubusercontent.com/oglevels67-bit/Claude-Ports/main/Claude5_ChessBlox.lua",
+	},
+	[139394516128799] = {
+		name = "Chess Club",
+		url = "https://raw.githubusercontent.com/oglevels67-bit/Claude-Ports/main/Claude5_ChessClub.lua",
+	},
+}
+
+local SOUND_IDS = {
+	supported = 135165335432475,
+	notSupported = 18466266284,
+	showUp = 124910737810296,
+	fadeOut = 87437544236708,
+}
+
+local GREEN = Color3.fromRGB(46, 204, 113)
+local RED = Color3.fromRGB(235, 87, 87)
+local BLUE = Color3.fromRGB(88, 101, 242)
+
+-- Sounds
+local sounds = {}
+for key, id in pairs(SOUND_IDS) do
+	local s = Instance.new("Sound")
+	s.Name = "ClaudeLoader_" .. key
+	s.SoundId = "rbxassetid://" .. id
+	s.Volume = 1
+	s.Parent = SoundService
+	sounds[key] = s
+end
+
+task.spawn(function()
+	pcall(function()
+		ContentProvider:PreloadAsync({
+			sounds.supported, sounds.notSupported, sounds.showUp, sounds.fadeOut,
+		})
+	end)
+end)
+
+local function play(key)
+	local s = sounds[key]
+	if s then pcall(function() s:Play() end) end
+end
+
+-- Plays a sound backwards (negative speed, starting from the end)
+local function playReversed(key)
+	local s = sounds[key]
+	if not s then return end
+	task.spawn(function()
+		local t0 = os.clock()
+		while (not s.IsLoaded or s.TimeLength <= 0) and os.clock() - t0 < 3 do
+			task.wait()
+		end
+		pcall(function()
+			if s.TimeLength > 0 then
+				s.PlaybackSpeed = -1
+				s.TimePosition = math.max(s.TimeLength - 0.02, 0)
+			end
+			s:Play()
+		end)
+	end)
+end
+
+local function tw(obj, t, props, style, dir)
+	local tween = TweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+	tween:Play()
+	return tween
+end
+
+local function getParent()
+	local ok, hui = pcall(function() return gethui and gethui() end)
+	if ok and hui then return hui end
+	local ok2, core = pcall(function() return game:GetService("CoreGui") end)
+	if ok2 and core then return core end
+	return Players.LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local old = getParent():FindFirstChild("ClaudeEngineLoader")
+if old then old:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "ClaudeEngineLoader"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = getParent()
+
+-- Game info
+local engine = ENGINES[game.PlaceId]
+local gameName, creatorName = (engine and engine.name) or "Unknown Game", "Unknown"
+pcall(function()
+	local info = MarketplaceService:GetProductInfo(game.PlaceId)
+	gameName = info.Name or gameName
+	creatorName = (info.Creator and info.Creator.Name) or creatorName
+end)
+
+local accent = engine and GREEN or RED
+
+-- Card
+local card = Instance.new("CanvasGroup")
+card.AnchorPoint = Vector2.new(0.5, 0.5)
+card.Position = UDim2.fromScale(0.5, 0.5)
+card.Size = UDim2.fromOffset(380, 140)
+card.BackgroundColor3 = Color3.new(1, 1, 1) -- white so the gradient sets the real color
+card.GroupTransparency = 1
+card.Parent = gui
+Instance.new("UICorner", card).CornerRadius = UDim.new(0, 16)
+
+local scale = Instance.new("UIScale", card)
+scale.Scale = 0.6
+
+local bg = Instance.new("UIGradient", card)
+bg.Rotation = 90
+bg.Color = ColorSequence.new(Color3.fromRGB(62, 68, 104), Color3.fromRGB(34, 36, 58))
+
+local stroke = Instance.new("UIStroke", card)
+stroke.Thickness = 2
+stroke.Color = Color3.new(1, 1, 1)
+local sg = Instance.new("UIGradient", stroke)
+sg.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, accent),
+	ColorSequenceKeypoint.new(0.5, BLUE),
+	ColorSequenceKeypoint.new(1, accent),
+})
+local spin = TweenService:Create(sg, TweenInfo.new(3, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), {Rotation = 360})
+spin:Play()
+
+-- Icon
+local icon = Instance.new("ImageLabel")
+icon.Position = UDim2.fromOffset(18, 18)
+icon.Size = UDim2.fromOffset(88, 88)
+icon.BackgroundColor3 = Color3.fromRGB(70, 74, 108)
+icon.Image = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150"
+icon.ScaleType = Enum.ScaleType.Crop
+icon.Parent = card
+Instance.new("UICorner", icon).CornerRadius = UDim.new(0, 12)
+local iconStroke = Instance.new("UIStroke", icon)
+iconStroke.Color = accent
+iconStroke.Thickness = 2
+
+-- Text
+local function label(y, h, text, font, size, color)
+	local l = Instance.new("TextLabel")
+	l.Position = UDim2.fromOffset(122, y)
+	l.Size = UDim2.new(1, -135, 0, h)
+	l.BackgroundTransparency = 1
+	l.Text = text
+	l.Font = font
+	l.TextSize = size
+	l.TextColor3 = color
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.TextTruncate = Enum.TextTruncate.AtEnd
+	l.Parent = card
+	return l
+end
+
+local status = label(18, 18, engine and "✔  GAME SUPPORTED" or "✖  GAME NOT SUPPORTED", Enum.Font.GothamBlack, 13, accent)
+local nameL = label(38, 28, gameName, Enum.Font.GothamBold, 22, Color3.new(1, 1, 1))
+local creatorL = label(68, 16, "by " .. creatorName, Enum.Font.Gotham, 13, Color3.fromRGB(175, 178, 205))
+local msg = label(88, 18, engine and "Loading Claude engine..." or "Game not supported by Claude engine", Enum.Font.GothamMedium, 12, Color3.fromRGB(220, 222, 235))
+
+-- Progress bar
+local track = Instance.new("Frame")
+track.Position = UDim2.new(0, 18, 1, -16)
+track.Size = UDim2.new(1, -36, 0, 5)
+track.BackgroundColor3 = Color3.fromRGB(70, 74, 108)
+track.BorderSizePixel = 0
+track.Parent = card
+Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+local fill = Instance.new("Frame")
+fill.Size = UDim2.fromScale(0, 1)
+fill.BackgroundColor3 = accent
+fill.BorderSizePixel = 0
+fill.Parent = track
+Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+-- Intro
+play("showUp")
+tw(scale, 0.55, {Scale = 1}, Enum.EasingStyle.Back)
+tw(card, 0.4, {GroupTransparency = 0})
+task.wait(0.5)
+
+-- Cleanup sounds once everything is done
+local function cleanupSounds()
+	task.delay(8, function()
+		for _, s in pairs(sounds) do
+			if s then s:Destroy() end
+		end
+	end)
+end
+
+local function outro()
+	spin:Cancel()
+	playReversed("fadeOut")
+	tw(scale, 0.4, {Scale = 0.7}, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+	tw(card, 0.4, {GroupTransparency = 1}).Completed:Wait()
+	gui:Destroy()
+	cleanupSounds()
+end
+
+if engine then
+	play("supported")
+
+	-- Pre-fetch while the bar fills
+	local src, fetchErr
+	task.spawn(function()
+		local ok, res = pcall(game.HttpGet, game, engine.url)
+		if ok then src = res else fetchErr = res end
+	end)
+
+	tw(fill, 2.2, {Size = UDim2.fromScale(1, 1)}, Enum.EasingStyle.Quart)
+	task.wait(2.4)
+
+	local t0 = os.clock()
+	while not src and not fetchErr and os.clock() - t0 < 10 do task.wait(0.1) end
+
+	if src then
+		msg.Text = "Engine loaded!"
+		task.wait(0.4)
+		outro()
+		local fn, cerr = loadstring(src)
+		if fn then
+			task.spawn(fn)
+		else
+			warn("[Claude Loader] Compile error: " .. tostring(cerr))
+		end
+	else
+		warn("[Claude Loader] Fetch failed: " .. tostring(fetchErr))
+		status.Text = "✖  LOAD FAILED"
+		status.TextColor3 = RED
+		msg.Text = "Couldn't fetch the engine"
+		fill.BackgroundColor3 = RED
+		play("notSupported")
+		task.wait(2)
+		outro()
+	end
+else
+	play("notSupported")
+
+	-- Shake effect
+	local base = card.Position
+	for i = 1, 6 do
+		local off = (i % 2 == 0 and 1 or -1) * (12 - i * 1.5)
+		tw(card, 0.05, {Position = base + UDim2.fromOffset(off, 0)})
+		task.wait(0.05)
+	end
+	tw(card, 0.05, {Position = base})
+
+	tw(fill, 3, {Size = UDim2.fromScale(1, 1)}, Enum.EasingStyle.Linear)
+	task.wait(3.1)
+	outro()
+end
