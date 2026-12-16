@@ -1,8 +1,8 @@
 --[[
-    Claude 6 Gemini Edition (Chess Club Edition) — Full Self-Contained Chess Engine & Hub
-    Native Chess Club 3D/2D scanner & overlay hub powered by Claude 6 Gemini Edition (v6.0).
-    Upgraded v6.0 engine: precomputed mailbox tables, 32K incremental pawn hash, ProbCut,
-    history leaf pruning, 82% frame budget throughput, reworked live + post-game review
+    Claude 7 Beast Edition (Chess Club Edition) — Full Self-Contained Chess Engine & Hub
+    Native Chess Club 3D/2D scanner & overlay hub powered by Claude 7 Beast Edition (v6.0).
+    Upgraded v7.0 Beast engine: staged move picker, recapture/passed-pawn extensions, castling/pawn-storm safety,
+    endgame scaling, deeper QSearch checks, multi-variation opening book, reworked live + post-game review
     (Stockfish / Lichess / Local), docked live 2D eval bar, Fair Play, & dark-glass cockpit UI.
 ]]
 
@@ -23,7 +23,7 @@ end
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
-    error("[Claude 6 Gemini] Chess Club Hub must run in a Roblox client environment.")
+    error("[Claude 7 Beast] Chess Club Hub must run in a Roblox client environment.")
 end
 
 local HUB = (function()
@@ -39,7 +39,7 @@ local HUB = (function()
     if type(env.__Claude5ChessClubShutdown) == "function" then
         local ok, err = pcall(env.__Claude5ChessClubShutdown)
         if not ok then
-            warn("[Claude 6 Gemini] Previous instance cleanup warning: " .. tostring(err))
+            warn("[Claude 7 Beast] Previous instance cleanup warning: " .. tostring(err))
         end
     end
 
@@ -95,7 +95,7 @@ local PlayerGui = (
 ) or LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
 
 if not PlayerGui then
-    error("[Claude 6 Gemini] Startup failed: PlayerGui could not be resolved.")
+    error("[Claude 7 Beast] Startup failed: PlayerGui could not be resolved.")
 end
 
 local GUI_NAME = "Claude6GeminiHub"
@@ -898,6 +898,9 @@ function BoardTracker.observeBoard(board, turnHint, identity)
     if not BoardTracker.historyInitialized
         or (identity and BoardTracker.currentIdentity and identity ~= BoardTracker.currentIdentity) then
         BoardTracker.resetHistory(board, identity)
+        if type(BoardTracker.onGameReset) == "function" then
+            pcall(BoardTracker.onGameReset)
+        end
         if turnHint then
             BoardTracker.confirmedTurn = turnHint
             BoardTracker.turnConfidence = 2
@@ -916,6 +919,9 @@ function BoardTracker.observeBoard(board, turnHint, identity)
         and BoardTracker.lastPieceHash
         and BoardTracker.lastPieceHash ~= currentHash then
         BoardTracker.resetHistory(board, identity)
+        if type(BoardTracker.onGameReset) == "function" then
+            pcall(BoardTracker.onGameReset)
+        end
         BoardTracker.confirmedTurn = "white"
         BoardTracker.turnConfidence = 2
         return nil
@@ -2408,11 +2414,11 @@ end
 BoardTracker._sanHelper = moveToNotation
 BoardTracker._uciHelper = moveToCoordinates
 
--- Claude 6 Gemini Edition Engine (v6.0)
+-- Claude 7 Beast Edition Engine (v6.0)
 -- ============================================================================
 local Claude1 = (function()
 --[[
-	CLAUDE 6 GEMINI EDITION - self-contained chess engine (pure Lua/Luau, no external APIs)
+	CLAUDE 7 BEAST EDITION - self-contained chess engine (pure Lua/Luau, no external APIs)
 
 	Board        10x12 mailbox, incremental material/PST + Zobrist hashing, precomputed coordinate tables
 	Moves        pseudo-legal generation + make/unmake legality filter, castling, en passant, promotions
@@ -2443,8 +2449,8 @@ local Claude1 = (function()
 ]]
 
 local Claude1 = {}
-Claude1.NAME = "Claude 6 Gemini Edition"
-Claude1.VERSION = "6.0"
+Claude1.NAME = "Claude 7 Beast Edition"
+Claude1.VERSION = "7.0"
 Claude1.STYLES = { "Normal", "Aggressive", "Defensive", "Passive" }
 
 local floor = math.floor
@@ -4124,6 +4130,10 @@ local function dynamicTerms()
 		if qsq2 ~= 95 and qsq2 ~= 0 and devB >= 2 then dmg = dmg + 14 end
 		if qsq2 ~= 0 and (kingSq1 == 25 or kingSq1 == 26) then dmg = dmg - 14 end
 		if qsq1 ~= 0 and (kingSq2 == 95 or kingSq2 == 96) then dmg = dmg + 14 end
+		if (kingSq1 == 27 or kingSq1 == 28) and (board[28] == 4 or board[29] == 4) and band(castle, 1) == 0 then dmg = dmg - 45 end
+		if (kingSq1 == 24 or kingSq1 == 23) and (board[22] == 4 or board[23] == 4) and band(castle, 2) == 0 then dmg = dmg - 45 end
+		if (kingSq2 == 97 or kingSq2 == 98) and (board[98] == 12 or board[99] == 12) and band(castle, 4) == 0 then dmg = dmg + 45 end
+		if (kingSq2 == 94 or kingSq2 == 93) and (board[92] == 12 or board[93] == 12) and band(castle, 8) == 0 then dmg = dmg + 45 end
 		if board[35] == 1 and board[45] ~= 0 then dmg = dmg - 18 end
 		if board[36] == 1 and board[46] ~= 0 then dmg = dmg - 18 end
 		if board[85] == 9 and board[75] ~= 0 then dmg = dmg + 18 end
@@ -4277,6 +4287,11 @@ local function whiteTotal(dmg, deg, scale)
 			total = total - bonus
 		end
 	end
+	if half >= 40 then
+		local rem = 100 - half
+		if rem < 0 then rem = 0 end
+		total = (total * rem) // 60
+	end
 	return total // 1
 end
 
@@ -4348,17 +4363,11 @@ local nodes = 0
 local stopFlag = false
 local deadline = 0
 local yieldFn, cancelFn
-local yieldEvery = 0.014
-local yieldMin, yieldMax = 0.010, 0.022
-local nextYield = 0
-local searchStart = 0
-local selDepth = 0
-
-local lastBeat = 0
+-- T.yieldEvery, T.yieldMin, T.yieldMax, T.nextYield, T.searchStart, T.selDepth, T.lastBeat moved into T
 
 local function checkLimits()
 	local now = clock()
-	lastBeat = now
+	T.lastBeat = now
 	if T._abortRequested then
 		stopFlag = true
 		return
@@ -4371,7 +4380,7 @@ local function checkLimits()
 		stopFlag = true
 		return
 	end
-	if yieldFn and now >= nextYield then
+	if yieldFn and now >= T.nextYield then
 		local y0 = clock()
 		local waited = yieldFn()
 		local y1 = clock()
@@ -4379,12 +4388,12 @@ local function checkLimits()
 		-- 60fps-friendly frame slice (~45% ponder/live-review, ~60% standard, ~70% foreground search)
 		if type(waited) == "number" and waited > 0 then
 			if waited > 0.025 then waited = 0.025 end
-			local frac = (yieldMax >= 0.015) and 2.35 or ((yieldMax >= 0.008) and 1.15 or 0.45)
+			local frac = (T.yieldMax >= 0.015) and 2.35 or ((T.yieldMax >= 0.008) and 1.15 or 0.45)
 			local slice = waited * frac
-			if slice < yieldMin then slice = yieldMin elseif slice > yieldMax then slice = yieldMax end
-			yieldEvery = slice
+			if slice < T.yieldMin then slice = T.yieldMin elseif slice > T.yieldMax then slice = T.yieldMax end
+			T.yieldEvery = slice
 		end
-		nextYield = y1 + yieldEvery
+		T.nextYield = y1 + T.yieldEvery
 		if T._abortRequested or (cancelFn and cancelFn()) then
 			stopFlag = true
 		end
@@ -4435,6 +4444,17 @@ end
 T._wait = 0
 T._abortRequested = false
 T._inDepth1 = false
+T.yieldEvery = 0.014
+T.yieldMin = 0.010
+T.yieldMax = 0.022
+T.nextYield = 0
+T.searchStart = 0
+T.selDepth = 0
+T.lastBeat = 0
+T.rootInCheck = false
+T.sessionSalt = bxor(floor((clock() * 1000000) % 2147483647), 0x9E3779B9)
+T.CAPHIST = {}
+for i = 1, 4608 do T.CAPHIST[i] = 0 end
 local FEAT = { qchecks = true, razor = true, improving = true, singular = false, lmrhist = true, notimprovingLMR = true, sacsafe = true, matethreat = true, queenthreat = true }
 Claude1.FEAT = FEAT
 function Claude1.tune(p)
@@ -4488,13 +4508,16 @@ local function scoreMoves(list, scores, n, ttm, ply, cm)
 			local victim = board[to]
 			if victim ~= 0 or flag == 2 then
 				local vt = (flag == 2) and 1 or PTYPE[victim]
-				local at = PTYPE[board[from]]
+				local p = board[from]
+				local at = PTYPE[p]
+				local at12 = (p < 9) and (p - 1) or (p - 3)
+				local ch = T.CAPHIST[(at12 * 6 + vt - 1) * 64 + SQ64[to]]
 				if vt >= at then
-					sc = 2000000 + vt * 16 - at
+					sc = 2000000 + vt * 32 - at + ch // 32
 				else
 					local s = see(m)
 					if s >= 0 then
-						sc = 2000000 + vt * 16 - at
+						sc = 2000000 + vt * 32 - at + ch // 32
 					else
 						sc = -1000000 + s
 					end
@@ -4628,7 +4651,7 @@ end
 ------------------------------------------------------------------------------------------------
 local function qsearch(alpha, beta, ply, chk, qd)
 	nodes = nodes + 1
-	if nodes % 256 == 0 then
+	if nodes % 512 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
@@ -4816,6 +4839,104 @@ local function qsearch(alpha, beta, ply, chk, qd)
 	return best
 end
 
+local function isPseudoLegal(m)
+	local from = m % 128
+	local rest = m // 128
+	local to = rest % 128
+	rest = rest // 128
+	local promo = rest % 8
+	local flag = rest // 8
+	local p = board[from]
+	if p == 0 or p == 16 or PCOL[p] ~= side then return false end
+	local dst = board[to]
+	if dst == 16 or (dst ~= 0 and PCOL[dst] == side) then return false end
+	local pt = PTYPE[p]
+	if flag >= 3 then
+		if pt ~= 6 then return false end
+		if side == 1 then
+			if from ~= 26 then return false end
+			if flag == 3 then
+				return to == 28 and band(castle, 1) ~= 0 and board[27] == 0 and board[28] == 0 and board[29] == 4 and not isAttacked(26, 2) and not isAttacked(27, 2)
+			elseif flag == 4 then
+				return to == 24 and band(castle, 2) ~= 0 and board[25] == 0 and board[24] == 0 and board[23] == 0 and board[22] == 4 and not isAttacked(26, 2) and not isAttacked(25, 2)
+			end
+		else
+			if from ~= 96 then return false end
+			if flag == 3 then
+				return to == 98 and band(castle, 4) ~= 0 and board[97] == 0 and board[98] == 0 and board[99] == 12 and not isAttacked(96, 1) and not isAttacked(97, 1)
+			elseif flag == 4 then
+				return to == 94 and band(castle, 8) ~= 0 and board[95] == 0 and board[94] == 0 and board[93] == 0 and board[92] == 12 and not isAttacked(96, 1) and not isAttacked(95, 1)
+			end
+		end
+		return false
+	end
+	if promo ~= 0 and (pt ~= 1 or PRE.R[to] ~= ((side == 1) and 7 or 0)) then return false end
+	if pt == 1 then
+		local up = (side == 1) and 10 or -10
+		if flag == 2 then
+			return to == ep and dst == 0 and (to - from == up + 1 or to - from == up - 1) and board[(side == 1) and (to - 10) or (to + 10)] == ((side == 1) and 9 or 1)
+		elseif flag == 1 then
+			return to == from + 2 * up and dst == 0 and board[from + up] == 0 and PRE.R[from] == ((side == 1) and 1 or 6)
+		elseif to == from + up then
+			return dst == 0 and (promo ~= 0 or PRE.R[to] ~= ((side == 1) and 7 or 0))
+		elseif to == from + up + 1 or to == from + up - 1 then
+			return dst ~= 0 and (promo ~= 0 or PRE.R[to] ~= ((side == 1) and 7 or 0))
+		end
+		return false
+	elseif pt == 2 then
+		local d = to - from
+		return d == 21 or d == 19 or d == 12 or d == 8 or d == -8 or d == -12 or d == -19 or d == -21
+	elseif pt == 6 then
+		local dr = PRE.R[to] - PRE.R[from]
+		local df = PRE.F[to] - PRE.F[from]
+		return dr >= -1 and dr <= 1 and df >= -1 and df <= 1
+	end
+	local step = RAYDIR[from][to]
+	if step == 0 then return false end
+	if pt == 3 and (step == 1 or step == -1 or step == 10 or step == -10) then return false end
+	if pt == 4 and (step == 9 or step == -9 or step == 11 or step == -11) then return false end
+	local s = from + step
+	while s ~= to do
+		if board[s] ~= 0 then return false end
+		s = s + step
+	end
+	return true
+end
+
+local function mayGiveCheck(from, to, flag, us)
+	if flag >= 2 then return true end
+	local ek = (us == 1) and kingSq2 or kingSq1
+	local row = RAYDIR[ek]
+	local d0 = row[from]
+	if d0 ~= 0 and row[to] ~= d0 then
+		local s = from + d0
+		local q = board[s]
+		while q == 0 do s = s + d0; q = board[s] end
+		local own = (us == 1) and 0 or 8
+		if q == own + 5
+			or ((d0 == 1 or d0 == -1 or d0 == 10 or d0 == -10) and q == own + 4)
+			or ((d0 == 9 or d0 == -9 or d0 == 11 or d0 == -11) and q == own + 3) then
+			return true
+		end
+	end
+	local pt = PTYPE[board[from]]
+	if pt == 1 then
+		return (us == 1) and (to + 9 == ek or to + 11 == ek) or (to - 9 == ek or to - 11 == ek)
+	elseif pt == 2 then
+		local d = ek - to
+		return d == 21 or d == 19 or d == 12 or d == 8 or d == -8 or d == -12 or d == -19 or d == -21
+	elseif pt == 3 then
+		local sd = row[to]
+		return sd == 11 or sd == 9 or sd == -9 or sd == -11
+	elseif pt == 4 then
+		local sd = row[to]
+		return sd == 10 or sd == 1 or sd == -10 or sd == -1
+	elseif pt == 5 then
+		return row[to] ~= 0
+	end
+	return false
+end
+
 ------------------------------------------------------------------------------------------------
 -- main search
 ------------------------------------------------------------------------------------------------
@@ -4825,14 +4946,14 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		return qsearch(alpha, beta, ply, chk, 0)
 	end
 	nodes = nodes + 1
-	if nodes % 256 == 0 then
+	if nodes % 512 == 0 then
 		checkLimits()
 	end
 	if stopFlag then
 		return 0
 	end
-	if ply > selDepth then
-		selDepth = ply
+	if ply > T.selDepth then
+		T.selDepth = ply
 	end
 
 	local rootNode = (ply == 0)
@@ -4934,7 +5055,13 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 				if score > MATE_BOUND then
 					score = beta
 				end
-				return score
+				if phase <= 6 and depth >= 6 then
+					local v = search(depth - 1 - R, beta - 1, beta, ply, false, false, false)
+					if stopFlag then return 0 end
+					if v >= beta then return score end
+				else
+					return score
+				end
 			end
 			if FEAT.matethreat and score < -MATE_BOUND then
 				depth = depth + 1 -- passing loses to a mate threat: calculate this node deeper
@@ -4968,16 +5095,87 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		end
 	end
 
-	local list, scores = MV[ply], MSC[ply]
-	local n = generate(list, false)
-	scoreMoves(list, scores, n, ttm, ply, cm)
-
 	local origAlpha = alpha
 	local bestScore = -INF
 	local bestMove = 0
 	local legal = 0
 	local quietsTried = 0
 	local quiets = T.QUIETS[ply]
+	local CAPHIST = T.CAPHIST
+
+	if ttm ~= 0 and ttm ~= excl and isPseudoLegal(ttm) then
+		local from = ttm % 128
+		local rest = ttm // 128
+		local to = rest % 128
+		rest = rest // 128
+		local promo = rest % 8
+		local flag = rest // 8
+		local isCapture = (board[to] ~= 0) or flag == 2
+		local isQuiet = (not isCapture) and promo == 0
+		if makeMove(ttm, incheck) then
+			legal = 1
+			local givesCheck = givesCheckAfter(from, to, flag, 3 - side)
+			local newDepth = depth - 1
+			local advPawn = promo == 0 and PTYPE[board[to]] == 1 and (((3 - side == 1) and PRE.R[to] >= 5) or ((3 - side == 2) and PRE.R[to] <= 2))
+			if singular then
+				newDepth = newDepth + 1
+			elseif advPawn and (((3 - side == 1) and PRE.R[to] == 6) or ((3 - side == 2) and PRE.R[to] == 1)) and depth >= 2 and ply < 48 then
+				newDepth = newDepth + 1
+			end
+			MOVEAT[ply] = ttm
+			PIECEAT[ply] = board[to]
+			local score = -search(newDepth, -beta, -alpha, ply + 1, isPV, true, givesCheck)
+			local capVictim = isCapture and (flag == 2 and 1 or (uCapt[sp - 1] ~= 0 and PTYPE[uCapt[sp - 1]] or 0)) or 0
+			local moverCode = board[to]
+			unmakeMove(ttm)
+			if stopFlag then return 0 end
+			if isQuiet and score <= alpha then
+				quietsTried = 1
+				quiets[1] = ttm
+			end
+			bestScore = score
+			bestMove = ttm
+			if score > alpha then
+				alpha = score
+				local pvn = PV[ply]
+				pvn[1] = ttm
+				local child = PV[ply + 1]
+				local cl = PVLEN[ply + 1]
+				for j = 1, cl do pvn[j + 1] = child[j] end
+				PVLEN[ply] = cl + 1
+				if score >= beta then
+					local bonus = depth * depth * 16
+					if bonus > 1400 then bonus = 1400 end
+					if isCapture and capVictim >= 1 then
+						local at12 = (moverCode < 9) and (moverCode - 1) or (moverCode - 3)
+						local ci = (at12 * 6 + capVictim - 1) * 64 + SQ64[to]
+						local ch = CAPHIST[ci]
+						local cv = ch + bonus - (ch * bonus) // 16384
+						if cv > 16384 then cv = 16384 elseif cv < -16384 then cv = -16384 end
+						CAPHIST[ci] = cv
+					elseif isQuiet then
+						if KILLER1[ply] ~= ttm then KILLER2[ply] = KILLER1[ply]; KILLER1[ply] = ttm end
+						if cmIdx ~= 0 then COUNTER[cmIdx] = ttm end
+						local hbase = (side == 1) and -64 or 4032
+						local sqTo64 = SQ64[to]
+						local hi = hbase + SQ64[from] * 64 + sqTo64
+						local h = HISTORY[hi]
+						local v = h + bonus - (h * bonus) // 16384
+						if v > 16384 then v = 16384 elseif v < -16384 then v = -16384 end
+						HISTORY[hi] = v
+					end
+					if ttGen[idx] < T.MIN_GEN or ttdepth <= depth or ttKey[idx] ~= h2 or ttGen[idx] ~= ttGeneration then
+						ttKey[idx], ttMove[idx], ttScore[idx], ttDepth[idx], ttFlag[idx], ttGen[idx] = h2, ttm, ttStoreScore(bestScore, ply), depth, 2, ttGeneration
+					end
+					return bestScore
+				end
+			end
+		end
+	end
+
+	local list, scores = MV[ply], MSC[ply]
+	local n = generate(list, false)
+	scoreMoves(list, scores, n, 0, ply, cm)
 
 	for i = 1, n do
 		local m = pickMove(list, scores, n, i)
@@ -5001,34 +5199,27 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 			end
 		end
 
-		if m ~= excl and not pruneCapture and makeMove(m, incheck) then
+		local preSkip = false
+		local advPawnPre = promo == 0 and PTYPE[board[from]] == 1 and (((side == 1) and PRE.R[to] >= 5) or ((side == 2) and PRE.R[to] <= 2))
+		if legal > 0 and not isPV and not incheck and isQuiet and not advPawnPre and bestScore > -MATE_BOUND then
+			local eks = (side == 1) and kingSq2 or kingSq1
+			if not (FEAT.sacsafe and kdist(to, eks) <= 2) then
+				if ((depth <= T.LMP_DEPTH and (legal + 1) > T.LMP_BASE + depth * depth + (improving and depth * depth // 2 or 0))
+					or (depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha))
+					and not mayGiveCheck(from, to, flag, side) then
+					preSkip = true
+				end
+			end
+		end
+		if m ~= excl and m ~= ttm and not pruneCapture and not preSkip and makeMove(m, incheck) then
 			legal = legal + 1
 			local givesCheck = givesCheckAfter(from, to, flag, 3 - side)
 			local newDepth = depth - 1
-			local advPawn = promo == 0 and PTYPE[board[to]] == 1 and (((3 - side == 1) and PRE.R[to] >= 5) or ((3 - side == 2) and PRE.R[to] <= 2))
-			if singular and m == ttm then
-				newDepth = newDepth + 1
-			elseif advPawn and (((3 - side == 1) and PRE.R[to] == 6) or ((3 - side == 2) and PRE.R[to] == 1)) and depth >= 2 and ply < 48 then
+			local advPawn = advPawnPre
+			if advPawn and (((3 - side == 1) and PRE.R[to] == 6) or ((3 - side == 2) and PRE.R[to] == 1)) and depth >= 2 and ply < 48 then
 				newDepth = newDepth + 1
 			end
-			local skip = false
-
-			local attackingMove = false
-			if FEAT.sacsafe and isQuiet then
-				local eks = (side == 2) and kingSq2 or kingSq1 -- side already flipped: the mover attacks the other king
-				attackingMove = kdist(to, eks) <= 2
-			end
-			if not isPV and not incheck and isQuiet and givesCheck == false and not attackingMove and not advPawn and bestScore > -MATE_BOUND then
-				if depth <= T.LMP_DEPTH and legal > T.LMP_BASE + depth * depth + (improving and depth * depth // 2 or 0) then
-					skip = true -- late move pruning
-				elseif depth <= T.FUT_DEPTH and staticEval + T.FUT_BASE + T.FUT_STEP * depth <= alpha then
-					skip = true -- futility pruning
-				end
-			end
-
-			if skip then
-				unmakeMove(m)
-			else
+			do
 				MOVEAT[ply] = m
 				PIECEAT[ply] = board[to]
 				local score
@@ -5063,6 +5254,8 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 						score = -search(newDepth, -beta, -alpha, ply + 1, true, true, givesCheck)
 					end
 				end
+				local capVictim = isCapture and (flag == 2 and 1 or (uCapt[sp - 1] ~= 0 and PTYPE[uCapt[sp - 1]] or 0)) or 0
+				local moverCode = board[to]
 				unmakeMove(m)
 				if stopFlag then
 					return 0
@@ -5087,7 +5280,16 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 						end
 						PVLEN[ply] = cl + 1
 						if score >= beta then
-							if isQuiet then
+							if isCapture and capVictim >= 1 then
+								local bonus = depth * depth * 16
+								if bonus > 1400 then bonus = 1400 end
+								local at12 = (moverCode < 9) and (moverCode - 1) or (moverCode - 3)
+								local ci = (at12 * 6 + capVictim - 1) * 64 + SQ64[to]
+								local ch = CAPHIST[ci]
+								local cv = ch + bonus - (ch * bonus) // 16384
+								if cv > 16384 then cv = 16384 elseif cv < -16384 then cv = -16384 end
+								CAPHIST[ci] = cv
+							elseif isQuiet then
 								if KILLER1[ply] ~= m then
 									KILLER2[ply] = KILLER1[ply]
 									KILLER1[ply] = m
@@ -5095,8 +5297,8 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 								if cmIdx ~= 0 then
 									COUNTER[cmIdx] = m
 								end
-								local hbase = (3 - side == 1) and -64 or 4032
-								local bonus = depth * depth * 12
+								local hbase = (side == 1) and -64 or 4032
+								local bonus = depth * depth * 16
 								if bonus > 1200 then bonus = 1200 end
 								local hi = hbase + SQ64[from] * 64 + SQ64[to]
 								local h = HISTORY[hi]
@@ -5147,8 +5349,10 @@ local function search(depth, alpha, beta, ply, isPV, canNull, chk, excl)
 		flag = 3
 	end
 	if ttGen[idx] < T.MIN_GEN or ttdepth <= depth or ttKey[idx] ~= h2 or ttGen[idx] ~= ttGeneration then
+		if ttKey[idx] ~= h2 or ttGen[idx] < T.MIN_GEN or bestMove ~= 0 then
+			ttMove[idx] = bestMove
+		end
 		ttKey[idx] = h2
-		ttMove[idx] = bestMove
 		ttScore[idx] = ttStoreScore(bestScore, ply)
 		ttDepth[idx] = depth
 		ttFlag[idx] = flag
@@ -5163,20 +5367,20 @@ end
 -- scores the book move and the engine ignores it when its own evaluation disagrees.
 ------------------------------------------------------------------------------------------------
 local BOOK = {
-["2105153330_3423950716"]={{"e2e4",77,"A,D,P,N,G,Tal,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Capablanca,Morphy,Alien",""},{"d2d4",31,"A,D,P,N,G,Tal,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Capablanca,Morphy,Alien",""},{"c2c4",3,"P,N,Karpov,Carlsen,D,Petrosian",""},{"g1f3",2,"P,N,Fischer,Carlsen,Capablanca",""},{"f2f4",1,"A",""},{"b2b3",1,"N,A,Fischer,Carlsen",""}},
-["684420154_3972914460"]={{"e7e5",33,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Morphy,Kasparov,Alien",""},{"c7c5",16,"A,D,P,N,G,Tal,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Morphy",""},{"e7e6",5,"A,P,N,Fischer,Kasparov,Karpov,Tal,Carlsen,G",""},{"c7c6",15,"A,D,P,N,G,Tal,Petrosian,Karpov,Alien,Capablanca,Carlsen,Kasparov",""},{"d7d5",2,"A,N,D,Carlsen",""},{"d7d6",3,"A,D,Petrosian,Kasparov,N,Fischer",""},{"g7g6",1,"N",""},{"g8f6",1,"A,N,Tal",""},{"b8c6",1,"N",""}},
-["3253743854_979365912"]={{"g1f3",24,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Morphy,Kasparov,Alien",""},{"b1c3",2,"A,N,G,Tal,Morphy",""},{"f2f4",4,"A,G,Tal,Morphy","King's Gambit"},{"d2d4",2,"A,G,Tal,Morphy","Danish Gambit"},{"f1c4",1,"P",""}},
-["1463094049_1014714665"]={{"b8c6",21,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Morphy,Kasparov,Alien",""},{"g8f6",2,"A,D,G,Petrosian,Carlsen,N,Karpov,Alien,Tal",""},{"d7d6",1,"N",""}},
-["408951392_2125392182"]={{"f1b5",10,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Kasparov,Morphy",""},{"f1c4",5,"A,P,G,Tal,Karpov,Carlsen,Morphy,N,Kasparov,Alien",""},{"d2d4",3,"A,N,G,Morphy,Kasparov,Tal",""},{"b1c3",2,"N,A,G,Alien,Tal",""},{"c2c3",1,"N,A",""}},
-["1771541017_3779789203"]={{"a7a6",5,"A,P,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,Petrosian,Morphy",""},{"g8f6",3,"D,P,N,Petrosian,Carlsen,Karpov",""},{"f7f5",1,"A,G,Tal","Schliemann Gambit"},{"d7d6",1,"A",""}},
-["978157378_554420112"]={{"b5a4",4,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian,Morphy",""},{"b5c6",1,"P,Fischer",""}},
-["1535189885_2184785354"]={{"g8f6",4,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian,Morphy",""}},
-["2950282901_2573271184"]={{"e1g1",4,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian,Morphy",""}},
-["1215707678_1770130692"]={{"f8e7",3,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian",""},{"f6e4",1,"N,A,Tal",""},{"b7b5",4,"A,N,Kasparov,Morphy",""}},
-["564414734_3091100876"]={{"f1e1",3,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian",""}},
-["1733487666_1614977624"]={{"b7b5",3,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian",""}},
-["1468498599_1572149390"]={{"a4b3",3,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian",""}},
-["2596708996_2622929967"]={{"d7d6",2,"N,Fischer,Karpov,Capablanca,A,Kasparov,Carlsen,P,Petrosian",""},{"e8g8",1,"A,G,Tal,Kasparov,N,Carlsen,Karpov",""}},
+["2105153330_3423950716"]={{"e2e4",38,"A,D,P,N,G,Tal,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Capablanca,Morphy,Alien","Sicilian: Wing Gambit"},{"d2d4",32,"A,D,P,N,G,Tal,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Capablanca,Morphy,Alien","Blackmar-Diemer Gambit"},{"c2c4",14,"P,N,Karpov,Carlsen,D,Petrosian,Kasparov",""},{"g1f3",12,"P,N,Fischer,Carlsen,Capablanca,A,G,Tal","Reti Gambit"},{"f2f4",4,"A,G,Alien,Tal","Bird's Opening: From's Gambit"},{"b2b3",4,"N,A,Fischer,Carlsen",""}},
+["684420154_3972914460"]={{"e7e5",30,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Morphy,Kasparov,Alien","Italian: Evans Gambit Accepted"},{"c7c5",28,"A,D,P,N,G,Tal,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Morphy,Alien","Sicilian: Wing Gambit"},{"e7e6",14,"A,P,N,Fischer,Kasparov,Karpov,Tal,Carlsen,G","French: Advance Milner-Barry Gambit"},{"c7c6",14,"A,D,P,N,G,Tal,Petrosian,Karpov,Alien,Capablanca,Carlsen,Kasparov","Caro-Kann: Alien Gambit"},{"d7d5",8,"A,N,D,Carlsen,G,Tal,Alien","Scandinavian: Icelandic Gambit"},{"d7d6",6,"A,D,Petrosian,Kasparov,N,Fischer",""},{"g7g6",4,"N",""},{"g8f6",4,"A,N,Tal",""},{"b8c6",3,"N",""}},
+["3253743854_979365912"]={{"g1f3",24,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Morphy,Kasparov,Alien","Italian: Evans Gambit Accepted"},{"b1c3",8,"A,N,G,Tal,Morphy","Vienna Gambit"},{"f2f4",7,"A,G,Tal,Morphy,Alien","King's Gambit"},{"d2d4",7,"A,G,Tal,Morphy,Alien","Danish Gambit"},{"f1c4",7,"P,A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
+["1463094049_1014714665"]={{"b8c6",21,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Morphy,Kasparov,Alien","Italian: Evans Gambit Accepted"},{"g8f6",7,"A,D,G,Petrosian,Carlsen,N,Karpov,Alien,Tal","Petrov: Stafford Gambit"},{"d7d6",1,"N",""},{"d7d5",4,"A,G,Alien,Tal","Elephant Gambit"},{"f7f5",4,"A,G,Alien,Tal","Latvian Gambit"}},
+["408951392_2125392182"]={{"f1b5",10,"A,D,P,N,G,Tal,Petrosian,Fischer,Karpov,Carlsen,Capablanca,Kasparov,Morphy","Ruy Lopez: Marshall Attack"},{"f1c4",8,"A,P,G,Tal,Karpov,Carlsen,Morphy,N,Kasparov,Alien","Italian: Evans Gambit Accepted"},{"d2d4",8,"A,N,G,Morphy,Kasparov,Tal","Scotch Gambit: Mainline"},{"b1c3",6,"N,A,G,Alien,Tal","Four Knights: Halloween Gambit"},{"c2c3",6,"N,A,Carlsen",""}},
+["1771541017_3779789203"]={{"a7a6",8,"A,P,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,Petrosian,Morphy","Ruy Lopez: Marshall Attack"},{"g8f6",7,"D,P,N,Petrosian,Carlsen,Karpov",""},{"f7f5",7,"A,G,Tal,Alien","Schliemann Gambit"},{"d7d6",1,"A",""}},
+["978157378_554420112"]={{"b5a4",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian,Morphy","Ruy Lopez: Marshall Attack"},{"b5c6",1,"P,Fischer",""}},
+["1535189885_2184785354"]={{"g8f6",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian,Morphy","Ruy Lopez: Marshall Attack"}},
+["2950282901_2573271184"]={{"e1g1",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian,Morphy","Ruy Lopez: Marshall Attack"}},
+["1215707678_1770130692"]={{"f8e7",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian","Ruy Lopez: Marshall Attack"},{"f6e4",1,"N,A,Tal",""},{"b7b5",4,"A,N,Kasparov,Morphy",""}},
+["564414734_3091100876"]={{"f1e1",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian","Ruy Lopez: Marshall Attack"}},
+["1733487666_1614977624"]={{"b7b5",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian","Ruy Lopez: Marshall Attack"}},
+["1468498599_1572149390"]={{"a4b3",8,"A,N,G,Tal,Fischer,Karpov,Capablanca,Kasparov,Carlsen,P,Petrosian","Ruy Lopez: Marshall Attack"}},
+["2596708996_2622929967"]={{"d7d6",2,"N,Fischer,Karpov,Capablanca,A,Kasparov,Carlsen,P,Petrosian",""},{"e8g8",8,"A,G,Tal,Kasparov,N,Carlsen,Karpov","Ruy Lopez: Marshall Attack"}},
 ["1966156715_1489506985"]={{"c2c3",2,"N,Fischer,Karpov,Capablanca,A,Kasparov,Carlsen,P,Petrosian",""}},
 ["3998564817_2340888102"]={{"e8g8",2,"N,Fischer,Karpov,Capablanca,A,Kasparov,Carlsen,P,Petrosian",""}},
 ["491200994_3591943871"]={{"h2h3",2,"N,Fischer,Karpov,Capablanca,A,Kasparov,Carlsen,P,Petrosian",""}},
@@ -5189,26 +5393,26 @@ local BOOK = {
 ["2275228523_1056516467"]={{"b8d7",1,"N,Karpov",""}},
 ["657862284_3189514271"]={{"b1d2",1,"N,Karpov",""}},
 ["4228528192_3679378913"]={{"c8b7",1,"N,Karpov",""}},
-["1775551159_3251180726"]={{"c2c3",1,"A,G,Tal,Kasparov",""},{"a2a4",4,"N,Carlsen,Karpov",""}},
-["4071663821_310777913"]={{"d7d5",1,"A,G,Tal,Kasparov","Marshall Attack"}},
-["3615956343_2970946307"]={{"e4d5",1,"A,G,Tal,Kasparov",""}},
-["3397653860_1295949680"]={{"f6d5",1,"A,G,Tal,Kasparov",""}},
-["955523926_793321017"]={{"f3e5",1,"A,G,Tal,Kasparov",""}},
-["2449118928_2805866304"]={{"c6e5",1,"A,G,Tal,Kasparov",""}},
-["1461824584_935018140"]={{"e1e5",1,"A,G,Tal,Kasparov",""}},
-["888020167_430336252"]={{"c7c6",1,"A,G,Tal,Kasparov",""}},
+["1775551159_3251180726"]={{"c2c3",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"},{"a2a4",4,"N,Carlsen,Karpov",""}},
+["4071663821_310777913"]={{"d7d5",8,"A,G,Tal,Kasparov","Marshall Attack"}},
+["3615956343_2970946307"]={{"e4d5",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"}},
+["3397653860_1295949680"]={{"f6d5",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"}},
+["955523926_793321017"]={{"f3e5",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"}},
+["2449118928_2805866304"]={{"c6e5",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"}},
+["1461824584_935018140"]={{"e1e5",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"}},
+["888020167_430336252"]={{"c7c6",8,"A,G,Tal,Kasparov","Ruy Lopez: Marshall Attack"}},
 ["1928331501_794733307"]={{"d2d3",1,"A,G,Tal",""},{"d2d4",4,"A,G,Tal,Kasparov",""}},
 ["230252057_3912747428"]={{"e7d6",1,"A,G,Tal",""}},
-["2647592945_4195560649"]={{"e1g1",2,"D,N,Petrosian,Carlsen,P,Karpov",""},{"d2d3",1,"P,N,Carlsen,Karpov",""}},
-["2053147514_183509341"]={{"f6e4",1,"D,Petrosian,Carlsen,P,N,Karpov",""},{"f8c5",1,"N",""}},
-["3978868815_3188035263"]={{"d2d4",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["4042265990_3126147174"]={{"e4d6",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["375256893_3220860768"]={{"b5c6",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["3232205192_54835491"]={{"d7c6",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["2657070559_392920461"]={{"d4e5",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["1175289867_933231277"]={{"d6f5",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["4155089628_3183093637"]={{"d1d8",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
-["193422607_66594076"]={{"e8d8",1,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["2647592945_4195560649"]={{"e1g1",7,"D,N,Petrosian,Carlsen,P,Karpov",""},{"d2d3",1,"P,N,Carlsen,Karpov",""}},
+["2053147514_183509341"]={{"f6e4",7,"D,Petrosian,Carlsen,P,N,Karpov",""},{"f8c5",1,"N",""}},
+["3978868815_3188035263"]={{"d2d4",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["4042265990_3126147174"]={{"e4d6",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["375256893_3220860768"]={{"b5c6",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["3232205192_54835491"]={{"d7c6",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["2657070559_392920461"]={{"d4e5",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["1175289867_933231277"]={{"d6f5",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["4155089628_3183093637"]={{"d1d8",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
+["193422607_66594076"]={{"e8d8",7,"D,Petrosian,Carlsen,P,N,Karpov",""}},
 ["3971416567_2645889491"]={{"d7c6",1,"P,Fischer",""}},
 ["2991531424_2308625789"]={{"e1g1",1,"P,Fischer",""}},
 ["1440784683_2038028521"]={{"f7f6",1,"P,Fischer",""}},
@@ -5229,10 +5433,10 @@ local BOOK = {
 ["3551888371_447844566"]={{"b1d2",1,"N",""},{"c2c3",4,"A,N,Tal",""}},
 ["143234367_2145611048"]={{"f8c5",1,"N",""}},
 ["2858601199_2497002864"]={{"c2c3",1,"N",""}},
-["2326852144_169980203"]={{"b1c3",1,"A,G,Tal",""}},
-["1587121158_2352351946"]={{"f5e4",1,"A,G,Tal",""}},
-["527974280_162482764"]={{"c3e4",1,"A,G,Tal",""}},
-["3181594810_1110982368"]={{"d7d5",1,"A,G,Tal",""}},
+["2326852144_169980203"]={{"b1c3",7,"A,G,Tal,Alien","Ruy Lopez: Schliemann Gambit"}},
+["1587121158_2352351946"]={{"f5e4",7,"A,G,Tal,Alien","Ruy Lopez: Schliemann Gambit"}},
+["527974280_162482764"]={{"c3e4",7,"A,G,Tal,Alien","Ruy Lopez: Schliemann Gambit"}},
+["3181594810_1110982368"]={{"d7d5",7,"A,G,Tal,Alien","Ruy Lopez: Schliemann Gambit"}},
 ["2559900928_3786091994"]={{"e4g3",1,"A,G,Tal",""},{"f3e5",4,"A,G,Tal",""}},
 ["3800453381_1014648726"]={{"f8c5",1,"P,N,Carlsen,Karpov",""}},
 ["1080889045_3612090318"]={{"c2c3",1,"P,N,Carlsen,Karpov",""}},
@@ -5254,8 +5458,8 @@ local BOOK = {
 ["2904912682_1799775178"]={{"c5b6",1,"N",""}},
 ["3507801193_1537264773"]={{"d4e5",1,"N",""}},
 ["155640253_2069121957"]={{"f6e4",1,"N",""}},
-["1165319123_803657300"]={{"f8c5",2,"A,P,G,Tal,Karpov,Carlsen,Morphy,N,Kasparov",""},{"g8f6",3,"A,G,Tal,Morphy,Alien",""}},
-["3885892611_3302000140"]={{"c2c3",1,"P,Karpov,Carlsen,N,A,Kasparov",""},{"b2b4",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"},{"d2d3",4,"N,P,Carlsen,Karpov",""}},
+["1165319123_803657300"]={{"f8c5",8,"A,P,G,Tal,Karpov,Carlsen,Morphy,N,Kasparov,Alien","Italian: Evans Gambit Accepted"},{"g8f6",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"}},
+["3885892611_3302000140"]={{"c2c3",1,"P,Karpov,Carlsen,N,A,Kasparov",""},{"b2b4",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"},{"d2d3",4,"N,P,Carlsen,Karpov",""},{"c4f7",4,"A,G,Alien,Tal","Italian: Jerome Gambit"}},
 ["2096787065_396331651"]={{"g8f6",1,"P,Karpov,Carlsen,N,A,Kasparov",""}},
 ["2292380561_214411225"]={{"d2d3",1,"P,Karpov,Carlsen",""},{"d2d4",4,"N,A,Carlsen,Kasparov",""}},
 ["4159417701_3400451206"]={{"d7d6",1,"P,Karpov,Carlsen,N",""}},
@@ -5266,12 +5470,12 @@ local BOOK = {
 ["428705941_3144738714"]={{"c4b3",1,"P,Karpov,Carlsen",""},{"a2a4",4,"N,P,Carlsen,Karpov",""}},
 ["86048718_1107257058"]={{"c8e6",1,"P,Karpov,Carlsen",""}},
 ["344067591_4246360166"]={{"b1d2",1,"P,Karpov,Carlsen",""}},
-["2130741743_2845212881"]={{"c5b4",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
-["2009969739_3922864585"]={{"c2c3",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
-["3970555441_983377222"]={{"b4a5",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
-["3028510911_3943197397"]={{"d2d4",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
-["2841363830_4015578124"]={{"e5d4",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
-["2714817295_3449599031"]={{"e1g1",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
+["2130741743_2845212881"]={{"c5b4",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"}},
+["2009969739_3922864585"]={{"c2c3",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"}},
+["3970555441_983377222"]={{"b4a5",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"}},
+["3028510911_3943197397"]={{"d2d4",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"}},
+["2841363830_4015578124"]={{"e5d4",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"}},
+["2714817295_3449599031"]={{"e1g1",8,"A,G,Tal,Morphy,Alien","Italian Game: Evans Gambit"}},
 ["1182750596_1031780771"]={{"d4d3",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"},{"g8e7",4,"A,G,Morphy,Tal",""}},
 ["2995402786_1145986629"]={{"d1b3",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
 ["1665976543_2965236596"]={{"d8f6",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
@@ -5279,7 +5483,7 @@ local BOOK = {
 ["395942743_3130936558"]={{"f6g6",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
 ["2595330649_2527541796"]={{"c1a3",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
 ["1975332879_2754315249"]={{"g8e7",1,"A,G,Tal,Morphy","Italian Game: Evans Gambit"}},
-["2972567099_884931342"]={{"d2d4",1,"A",""},{"f3g5",2,"A,G,Tal,Morphy,Alien",""}},
+["2972567099_884931342"]={{"d2d4",1,"A",""},{"f3g5",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"}},
 ["2901765106_820923863"]={{"e5d4",1,"A",""}},
 ["2759753099_304752108"]={{"e1g1",1,"A,G,Morphy,Tal",""}},
 ["1137834240_3804833912"]={{"f6e4",1,"A,G,Morphy,Tal",""}},
@@ -5289,12 +5493,12 @@ local BOOK = {
 ["3846388178_3445499182"]={{"d8d5",1,"A,G,Morphy,Tal",""}},
 ["90859912_1127414021"]={{"b1c3",1,"A,G,Morphy,Tal",""}},
 ["3510835134_3307553508"]={{"d5a5",1,"A",""}},
-["1163715901_3869118912"]={{"d7d5",2,"A,G,Tal,Morphy",""},{"f8c5",4,"A,G,Tal,Alien","Traxler Counterattack"}},
-["1617645703_1158480634"]={{"e4d5",2,"A,G,Tal,Morphy",""}},
-["2103990420_3106313865"]={{"f6d5",1,"A,G,Tal,Morphy",""},{"c6a5",1,"A,G,Morphy,Tal",""}},
-["2400743078_3679524800"]={{"g5f7",1,"A,G,Tal,Morphy",""}},
-["1860498650_4286992453"]={{"e8f7",1,"A,G,Tal,Morphy",""}},
-["1131725050_3054912687"]={{"d1f3",1,"A,G,Tal,Morphy",""}},
+["1163715901_3869118912"]={{"d7d5",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"},{"f8c5",7,"A,G,Tal,Alien","Traxler Counterattack"}},
+["1617645703_1158480634"]={{"e4d5",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"}},
+["2103990420_3106313865"]={{"f6d5",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"},{"c6a5",7,"A,G,Morphy,Tal,N,Kasparov",""},{"b7b5",6,"A,G,Tal,Morphy","Italian: Two Knights Ulvestad"}},
+["2400743078_3679524800"]={{"g5f7",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"}},
+["1860498650_4286992453"]={{"e8f7",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"}},
+["1131725050_3054912687"]={{"d1f3",8,"A,G,Tal,Morphy,Alien","Italian: Fried Liver Attack"}},
 ["26948349_2672853759"]={{"f7e6",1,"A,G,Tal,Morphy",""}},
 ["616797138_2173102414"]={{"b1c3",1,"A,G,Tal,Morphy",""}},
 ["4041928164_126964399"]={{"c6b4",1,"A,G,Tal,Morphy",""}},
@@ -5303,18 +5507,18 @@ local BOOK = {
 ["1198156025_1155331491"]={{"a2a3",1,"A,G,Tal,Morphy",""}},
 ["824909897_4050088408"]={{"b4a6",1,"A,G,Tal,Morphy",""}},
 ["2979695885_3880845072"]={{"d2d4",1,"A,G,Tal,Morphy",""}},
-["1451473111_313543547"]={{"c4b5",1,"A,G,Morphy,Tal",""}},
-["3869488016_2330887416"]={{"c7c6",1,"A,G,Morphy,Tal",""}},
-["2696785850_3155576575"]={{"d5c6",1,"A,G,Morphy,Tal",""}},
-["2155531639_3814486589"]={{"b7c6",1,"A,G,Morphy,Tal",""}},
+["1451473111_313543547"]={{"c4b5",7,"A,G,Morphy,Tal,N,Kasparov",""}},
+["3869488016_2330887416"]={{"c7c6",7,"A,G,Morphy,Tal,N,Kasparov",""}},
+["2696785850_3155576575"]={{"d5c6",7,"A,G,Morphy,Tal,N,Kasparov",""}},
+["2155531639_3814486589"]={{"b7c6",7,"A,G,Morphy,Tal,N,Kasparov",""}},
 ["583588607_192143540"]={{"b5e2",1,"A,G,Morphy,Tal",""}},
 ["110033702_3835735475"]={{"h7h6",1,"A,G,Morphy,Tal",""}},
 ["1109504973_4284290497"]={{"g5f3",1,"A,G,Morphy,Tal",""}},
 ["3058733259_763232015"]={{"e5e4",1,"A,G,Morphy,Tal",""}},
 ["2661456336_2122783900"]={{"f3e5",1,"A,G,Morphy,Tal",""}},
 ["2631003691_2207189633"]={{"f8d6",1,"A",""}},
-["95991721_2063491055"]={{"e5d4",3,"A,N,G,Morphy,Kasparov,Tal","Scotch Gambit"}},
-["221487568_1480210388"]={{"f3d4",2,"N,A,Kasparov",""},{"f1c4",1,"A,G,Morphy,Tal","Scotch Gambit"}},
+["95991721_2063491055"]={{"e5d4",8,"A,N,G,Morphy,Kasparov,Tal","Scotch Gambit"}},
+["221487568_1480210388"]={{"f3d4",2,"N,A,Kasparov",""},{"f1c4",8,"A,G,Morphy,Tal","Scotch Gambit"},{"c2c3",6,"A,G,Morphy,Tal,Alien","Scotch Game: Goering Gambit"}},
 ["3857108260_3020436389"]={{"g8f6",1,"N,A,Kasparov",""},{"f8c5",1,"N",""}},
 ["297685196_2941263615"]={{"d4c6",1,"N,A,Kasparov",""}},
 ["3721559118_3643103491"]={{"b7c6",1,"N,A,Kasparov",""}},
@@ -5334,8 +5538,8 @@ local BOOK = {
 ["1691607797_153393363"]={{"c6e5",1,"N",""}},
 ["469145827_3585674838"]={{"c4e2",1,"N",""}},
 ["324169968_4106720406"]={{"f6g6",1,"N",""}},
-["1344725091_158468278"]={{"f8c5",1,"A,G,Morphy","Scotch Gambit"},{"g8f6",4,"A,G,Morphy,Tal",""}},
-["4073570227_3796130030"]={{"e1g1",1,"A,G,Morphy","Scotch Gambit"}},
+["1344725091_158468278"]={{"f8c5",8,"A,G,Morphy,Tal","Scotch Gambit"},{"g8f6",4,"A,G,Morphy,Tal",""}},
+["4073570227_3796130030"]={{"e1g1",1,"A,G,Morphy","Scotch Gambit"},{"c2c3",8,"A,G,Morphy,Tal","Scotch Gambit: Mainline"}},
 ["358759224_312956282"]={{"d7d6",1,"A,G,Morphy","Scotch Gambit"}},
 ["4204114455_3594124284"]={{"c2c3",1,"A,G,Morphy","Scotch Gambit"}},
 ["1643239533_91682675"]={{"c8e6",1,"A,G,Morphy","Scotch Gambit"}},
@@ -5343,8 +5547,8 @@ local BOOK = {
 ["3346092496_1143982549"]={{"f7e6",1,"A,G,Morphy","Scotch Gambit"}},
 ["3932144020_1606704354"]={{"c3d4",1,"A,G,Morphy","Scotch Gambit"}},
 ["1593660117_1616287814"]={{"c5b6",1,"A,G,Morphy","Scotch Gambit"}},
-["3427361878_4172894935"]={{"g8f6",2,"N,A,G,Alien,Tal",""}},
-["940702142_3823206285"]={{"f1b5",1,"N",""},{"d2d4",1,"N",""},{"f3e5",4,"A,G,Alien,Tal","Halloween Gambit"}},
+["3427361878_4172894935"]={{"g8f6",6,"N,A,G,Alien,Tal","Four Knights: Halloween Gambit"}},
+["940702142_3823206285"]={{"f1b5",1,"N",""},{"d2d4",1,"N",""},{"f3e5",6,"A,G,Alien,Tal","Halloween Gambit"}},
 ["1239839175_2080675624"]={{"f8b4",1,"N",""}},
 ["2650176742_523775923"]={{"e1g1",1,"N",""}},
 ["2052716653_4024115751"]={{"e8g8",1,"N",""}},
@@ -5371,9 +5575,9 @@ local BOOK = {
 ["3590088536_2080256435"]={{"e8g8",1,"N",""}},
 ["653133675_643930410"]={{"c1g5",1,"N",""}},
 ["1637868470_549766402"]={{"c7c6",1,"N",""}},
-["2741868233_656637043"]={{"f3e5",2,"A,D,G,Petrosian,Carlsen,Alien,Tal",""},{"d2d4",4,"N,D,Karpov,Carlsen",""}},
-["174269263_2941549834"]={{"d7d6",2,"A,D,G,Petrosian,Carlsen","Petrov's Defence: Cochrane Gambit"},{"b8c6",4,"A,G,Alien,Tal","Stafford Gambit"}},
-["3851725408_1808454540"]={{"e5f3",1,"D,Petrosian,Carlsen",""},{"e5f7",1,"A,G","Petrov's Defence: Cochrane Gambit"}},
+["2741868233_656637043"]={{"f3e5",7,"A,D,G,Petrosian,Carlsen,Alien,Tal","Petrov: Stafford Gambit"},{"d2d4",4,"N,D,Karpov,Carlsen",""}},
+["174269263_2941549834"]={{"d7d6",6,"A,D,G,Petrosian,Carlsen,Tal,Alien","Petrov's Defence: Cochrane Gambit"},{"b8c6",7,"A,G,Alien,Tal","Stafford Gambit"}},
+["3851725408_1808454540"]={{"e5f3",1,"D,Petrosian,Carlsen",""},{"e5f7",6,"A,G,Tal,Alien","Petrov's Defence: Cochrane Gambit"}},
 ["3890732443_2529346961"]={{"f6e4",1,"D,Petrosian,Carlsen",""}},
 ["1890578094_574057075"]={{"d2d4",1,"D,Petrosian,Carlsen",""}},
 ["1836532583_644340906"]={{"d6d5",1,"D,Petrosian,Carlsen",""}},
@@ -5388,8 +5592,8 @@ local BOOK = {
 ["558417065_40038567"]={{"b2c3",1,"D,Petrosian,Carlsen",""}},
 ["975316267_2926065512"]={{"d5c4",1,"D,Petrosian,Carlsen",""}},
 ["818581760_1069461205"]={{"d3c2",1,"D,Petrosian,Carlsen",""}},
-["4067058913_1614112986"]={{"e8f7",1,"A,G","Petrov's Defence: Cochrane Gambit"}},
-["3757723841_698711088"]={{"d2d4",1,"A,G","Petrov's Defence: Cochrane Gambit"}},
+["4067058913_1614112986"]={{"e8f7",6,"A,G,Tal,Alien","Petrov's Defence: Cochrane Gambit"}},
+["3757723841_698711088"]={{"d2d4",6,"A,G,Tal,Alien","Petrov's Defence: Cochrane Gambit"}},
 ["3257072904_771082985"]={{"f6e4",1,"A,G","Petrov's Defence: Cochrane Gambit"}},
 ["1433062973_2566939915"]={{"f1d3",1,"A,G","Petrov's Defence: Cochrane Gambit"}},
 ["2340709024_4259072072"]={{"d6d5",1,"A,G","Petrov's Defence: Cochrane Gambit"}},
@@ -5406,8 +5610,8 @@ local BOOK = {
 ["96079845_3432461574"]={{"d1e2",1,"N",""}},
 ["1126258943_1877938400"]={{"c7c6",1,"N",""}},
 ["88032469_1494733543"]={{"a2a4",1,"N",""}},
-["366563032_3158854649"]={{"g8f6",2,"A,N,G,Tal,Morphy",""}},
-["3783381808_2802869923"]={{"g2g3",1,"N",""},{"f2f4",1,"A,G,Tal,Morphy","Vienna Gambit"}},
+["366563032_3158854649"]={{"g8f6",8,"A,N,G,Tal,Morphy","Vienna Gambit"}},
+["3783381808_2802869923"]={{"g2g3",1,"N",""},{"f2f4",8,"A,G,Tal,Morphy","Vienna Gambit"}},
 ["3263629582_1467859837"]={{"d7d5",1,"N",""}},
 ["3887119540_4109291591"]={{"e4d5",1,"N",""}},
 ["4206081191_147145780"]={{"f6d5",1,"N",""}},
@@ -5419,11 +5623,11 @@ local BOOK = {
 ["3082040173_183040929"]={{"f8e7",1,"N",""}},
 ["3731243133_3679748713"]={{"e1g1",1,"N",""}},
 ["969524470_733450237"]={{"e8g8",1,"N",""}},
-["4107142094_2722949941"]={{"d7d5",1,"A,G,Tal,Morphy","Vienna Gambit"}},
-["3522803316_31455247"]={{"f4e5",1,"A,G,Tal,Morphy","Vienna Gambit"}},
-["2644735585_2659898646"]={{"f6e4",1,"A,G,Tal,Morphy","Vienna Gambit"}},
-["183190868_712997620"]={{"g1f3",1,"A,G,Tal,Morphy","Vienna Gambit"}},
-["2620292763_744217541"]={{"f8e7",1,"A,G","Vienna Gambit"},{"f8c5",4,"A,G,Tal,Morphy",""}},
+["4107142094_2722949941"]={{"d7d5",8,"A,G,Tal,Morphy","Vienna Gambit"}},
+["3522803316_31455247"]={{"f4e5",8,"A,G,Tal,Morphy","Vienna Gambit"}},
+["2644735585_2659898646"]={{"f6e4",8,"A,G,Tal,Morphy","Vienna Gambit"}},
+["183190868_712997620"]={{"g1f3",8,"A,G,Tal,Morphy","Vienna Gambit"}},
+["2620292763_744217541"]={{"f8e7",1,"A,G","Vienna Gambit"},{"f8c5",8,"A,G,Tal,Morphy","Vienna Gambit"}},
 ["4126936459_4259815949"]={{"d2d4",1,"A,G","Vienna Gambit"}},
 ["3894714434_4189525204"]={{"e8g8",1,"A,G","Vienna Gambit"}},
 ["1483395251_1307213869"]={{"f1d3",1,"A,G","Vienna Gambit"}},
@@ -5431,24 +5635,24 @@ local BOOK = {
 ["415259277_1638898661"]={{"e5f6",1,"A,G","Vienna Gambit"}},
 ["2581526084_2782719023"]={{"e7f6",1,"A,G","Vienna Gambit"}},
 ["4274443574_2824923078"]={{"e1g1",1,"A,G","Vienna Gambit"}},
-["3569344528_1057193358"]={{"e5f4",2,"A,G,Tal,Morphy","King's Gambit"},{"f8c5",1,"A",""},{"d7d5",1,"A,G","King's Gambit"}},
-["2984907375_2270624828"]={{"g1f3",2,"A,G,Tal,Morphy","King's Gambit Accepted"},{"f1c4",4,"A,G,Morphy",""}},
-["657402272_2171755789"]={{"g7g5",2,"A,G,Tal,Morphy","King's Gambit Accepted"}},
-["598085746_3568055398"]={{"h2h4",1,"A,G,Tal,Morphy","King's Gambit Accepted"},{"f1c4",1,"A,G,Tal","King's Gambit Accepted"}},
-["1373586636_2442499471"]={{"g5g4",1,"A,G,Tal,Morphy","King's Gambit Accepted"}},
-["2467185101_1036928662"]={{"f3e5",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
-["2440902198_3234222219"]={{"g8f6",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
-["1696967646_3684597201"]={{"f1c4",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"},{"d2d4",4,"A,G,Tal,Morphy",""}},
+["3569344528_1057193358"]={{"e5f4",7,"A,G,Tal,Morphy,Alien","King's Gambit"},{"f8c5",1,"A",""},{"d7d5",6,"A,G,Tal","King's Gambit"}},
+["2984907375_2270624828"]={{"g1f3",7,"A,G,Tal,Morphy,Alien","King's Gambit Accepted"},{"f1c4",4,"A,G,Morphy",""}},
+["657402272_2171755789"]={{"g7g5",7,"A,G,Tal,Morphy,Alien","King's Gambit Accepted"}},
+["598085746_3568055398"]={{"h2h4",7,"A,G,Tal,Morphy","King's Gambit Accepted"},{"f1c4",7,"A,G,Tal,Morphy,Alien","King's Gambit Accepted"}},
+["1373586636_2442499471"]={{"g5g4",7,"A,G,Tal,Morphy","King's Gambit Accepted"}},
+["2467185101_1036928662"]={{"f3e5",7,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
+["2440902198_3234222219"]={{"g8f6",7,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
+["1696967646_3684597201"]={{"f1c4",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"},{"d2d4",7,"A,G,Tal,Morphy","King's Gambit: Kieseritzky"}},
 ["942729837_2329297587"]={{"d7d5",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
 ["487022551_692408713"]={{"e4d5",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
 ["284612_3580806650"]={{"f8d6",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
 ["1775503098_3362618783"]={{"d2d4",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
 ["1946987315_3426601798"]={{"f6h5",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
 ["1216026572_2060636973"]={{"b1c3",1,"A,G,Tal,Morphy","King's Gambit: Kieseritzky Gambit"}},
-["2125681089_2246314756"]={{"g5g4",1,"A,G,Tal","King's Gambit Accepted"}},
-["3160560832_700438557"]={{"e1g1",1,"A,G,Tal","King's Gambit: Muzio Gambit"}},
-["1540214859_3646739849"]={{"g4f3",1,"A,G,Tal","King's Gambit: Muzio Gambit"}},
-["3617797380_2440977701"]={{"d1f3",1,"A,G,Tal","King's Gambit: Muzio Gambit"}},
+["2125681089_2246314756"]={{"g5g4",7,"A,G,Tal,Morphy,Alien","King's Gambit Accepted"}},
+["3160560832_700438557"]={{"e1g1",7,"A,G,Tal,Morphy,Alien","King's Gambit: Muzio Gambit"}},
+["1540214859_3646739849"]={{"g4f3",7,"A,G,Tal,Morphy,Alien","King's Gambit: Muzio Gambit"}},
+["3617797380_2440977701"]={{"d1f3",7,"A,G,Tal,Morphy,Alien","King's Gambit: Muzio Gambit"}},
 ["946793377_1179491500"]={{"d8f6",1,"A,G,Tal","King's Gambit: Muzio Gambit"}},
 ["1326181128_2134160797"]={{"e4e5",1,"A,G,Tal","King's Gambit: Muzio Gambit"}},
 ["1287370793_1282292534"]={{"f6e5",1,"A,G,Tal","King's Gambit: Muzio Gambit"}},
@@ -5462,12 +5666,12 @@ local BOOK = {
 ["1912778573_3666381752"]={{"b8c6",1,"A",""}},
 ["1029160460_2556244903"]={{"d2d3",1,"A",""}},
 ["1109319928_1580486904"]={{"c8g4",1,"A",""}},
-["4052243882_2626711220"]={{"e4d5",1,"A,G","Falkbeer Counter Gambit"}},
-["3968556473_1622932167"]={{"e5e4",1,"A,G","Falkbeer Counter Gambit"}},
-["3296285858_859904340"]={{"d2d3",1,"A,G","Falkbeer Counter Gambit"}},
-["3140487766_4113070603"]={{"g8f6",1,"A,G","Falkbeer Counter Gambit"}},
-["1332254654_4000339793"]={{"d3e4",1,"A,G","Falkbeer Counter Gambit"}},
-["3739816813_1813866703"]={{"f6e4",1,"A,G","Falkbeer Counter Gambit"}},
+["4052243882_2626711220"]={{"e4d5",6,"A,G,Tal","Falkbeer Counter Gambit"}},
+["3968556473_1622932167"]={{"e5e4",6,"A,G,Tal","Falkbeer Counter Gambit"}},
+["3296285858_859904340"]={{"d2d3",6,"A,G,Tal","Falkbeer Counter Gambit"}},
+["3140487766_4113070603"]={{"g8f6",6,"A,G,Tal","Falkbeer Counter Gambit"}},
+["1332254654_4000339793"]={{"d3e4",6,"A,G,Tal","Falkbeer Counter Gambit"}},
+["3739816813_1813866703"]={{"f6e4",6,"A,G,Tal","Falkbeer Counter Gambit"}},
 ["1235296344_3639133997"]={{"g1f3",1,"A,G","Falkbeer Counter Gambit"}},
 ["3747879831_3737937436"]={{"f8c5",1,"A,G","Falkbeer Counter Gambit"}},
 ["2106541127_905590340"]={{"d1e2",1,"A,G","Falkbeer Counter Gambit"}},
@@ -5477,12 +5681,12 @@ local BOOK = {
 ["3702691390_1087844740"]={{"b1d2",1,"A,G","Falkbeer Counter Gambit"}},
 ["3032047928_2338030487"]={{"b8c6",1,"A,G","Falkbeer Counter Gambit"}},
 ["4226576505_3381541768"]={{"d2b3",1,"A,G","Falkbeer Counter Gambit"}},
-["3693649191_1041188545"]={{"e5d4",2,"A,G,Tal,Morphy","Danish Gambit"}},
-["3567487838_483077882"]={{"c2c3",1,"A,G,Tal,Morphy","Danish Gambit"},{"d1d4",1,"A,Morphy",""}},
-["1338499364_3481543285"]={{"d4c3",1,"A,G,Tal,Morphy","Danish Gambit"}},
-["2173679549_2558372897"]={{"f1c4",1,"A,G,Tal,Morphy","Danish Gambit"}},
-["3701143054_3375731523"]={{"c3b2",1,"A,G,Tal,Morphy","Danish Gambit"}},
-["1527795581_218564162"]={{"c1b2",1,"A,G,Tal,Morphy","Danish Gambit"}},
+["3693649191_1041188545"]={{"e5d4",7,"A,G,Tal,Morphy,Alien","Danish Gambit"}},
+["3567487838_483077882"]={{"c2c3",7,"A,G,Tal,Morphy,Alien","Danish Gambit"},{"d1d4",1,"A,Morphy",""}},
+["1338499364_3481543285"]={{"d4c3",7,"A,G,Tal,Morphy,Alien","Danish Gambit"}},
+["2173679549_2558372897"]={{"f1c4",7,"A,G,Tal,Morphy,Alien","Danish Gambit"}},
+["3701143054_3375731523"]={{"c3b2",7,"A,G,Tal,Morphy,Alien","Danish Gambit"}},
+["1527795581_218564162"]={{"c1b2",7,"A,G,Tal,Morphy,Alien","Danish Gambit"}},
 ["3500085894_1798748097"]={{"d7d5",1,"A,G,Tal,Morphy","Danish Gambit"}},
 ["4121470780_3366298875"]={{"c4d5",1,"A,G,Tal,Morphy","Danish Gambit"}},
 ["2813543517_673774561"]={{"g8f6",1,"A,G,Tal,Morphy","Danish Gambit"}},
@@ -5490,8 +5694,8 @@ local BOOK = {
 ["195942228_2577854743"]={{"e8f7",1,"A,G,Tal,Morphy","Danish Gambit"}},
 ["3304124008_4270709814"]={{"d1d8",1,"A,G,Tal,Morphy","Danish Gambit"}},
 ["954083771_1087364783"]={{"f8b4",1,"A,G,Tal,Morphy","Danish Gambit"}},
-["2632282461_1796722554"]={{"g8f6",1,"P",""}},
-["1757277365_1884283424"]={{"d2d3",1,"P",""}},
+["2632282461_1796722554"]={{"g8f6",7,"P,A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
+["1757277365_1884283424"]={{"d2d3",1,"P",""},{"d2d4",7,"A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
 ["401912385_3055976831"]={{"c7c6",1,"P",""}},
 ["1374334571_2162049912"]={{"g1f3",1,"P",""}},
 ["3341784484_2264588873"]={{"d7d5",1,"P",""}},
@@ -5508,28 +5712,28 @@ local BOOK = {
 ["3883868024_2526264112"]={{"c1d2",1,"A,Morphy",""}},
 ["2399195524_859011228"]={{"e8g8",1,"A,Morphy",""}},
 ["1062117749_2272193637"]={{"e1c1",1,"A,Morphy",""}},
-["2198106138_2917262777"]={{"d7d5",1,"N",""},{"g8f6",4,"N,A",""}},
+["2198106138_2917262777"]={{"d7d5",1,"N",""},{"g8f6",6,"N,A,Carlsen",""}},
 ["2788410784_242415235"]={{"d1a4",1,"N",""}},
 ["1351362020_1378431100"]={{"f7f6",1,"N",""}},
 ["233146950_688887312"]={{"d2d4",1,"N",""}},
 ["272443279_761209033"]={{"c8d7",1,"N",""}},
-["1183571758_2427335353"]={{"g1f3",12,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P,D,Petrosian",""},{"c2c3",1,"P,Karpov,N,Carlsen",""},{"d2d4",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"},{"b1c3",2,"A,D,Petrosian,N,Tal",""}},
-["3494831329_2525664136"]={{"d7d6",6,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P,D",""},{"b8c6",4,"A,N,Fischer,Kasparov,Karpov,Carlsen,P",""},{"e7e6",2,"N,Karpov,D,Petrosian,P",""}},
-["1069116878_1377058062"]={{"d2d4",5,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""},{"f1b5",1,"N,D,Carlsen,Karpov",""}},
-["576831495_1447332823"]={{"c5d4",5,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
-["1037431278_4276515674"]={{"f3d4",5,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
-["3573587226_315914027"]={{"g8f6",5,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
-["559415538_160193137"]={{"b1c3",5,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
-["4117855940_2409357712"]={{"a7a6",3,"A,N,Fischer,Kasparov,Carlsen,Tal,P,Karpov",""},{"g7g6",1,"A,Tal,N,Fischer,Kasparov",""},{"e7e6",1,"N,Karpov",""},{"b8c6",4,"A,N,Kasparov",""}},
-["2796262303_1339762579"]={{"c1e3",1,"A,Fischer,Kasparov,N,Carlsen",""},{"c1g5",1,"A,Fischer,Kasparov,N,Tal",""},{"f1e2",1,"N,P,Karpov,Fischer",""},{"f1c4",4,"A,N,Fischer",""}},
-["1100177793_2580135248"]={{"e7e5",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2829598037_1331400788"]={{"d4b3",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2314530015_2576341992"]={{"c8e6",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2555780374_627764588"]={{"f2f3",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["503612476_1592470749"]={{"f8e7",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2010576684_2404865301"]={{"d1d2",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2675115186_54678336"]={{"e8g8",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["792556611_3072313273"]={{"e1c1",1,"A,Fischer,Kasparov,N,Carlsen",""}},
+["1183571758_2427335353"]={{"g1f3",12,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P,D,Petrosian",""},{"c2c3",8,"P,Karpov,N,Carlsen",""},{"d2d4",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"},{"b1c3",7,"A,D,Petrosian,N,Tal,Kasparov",""},{"b2b4",6,"A,G,Tal,Alien","Sicilian: Wing Gambit"}},
+["3494831329_2525664136"]={{"d7d6",9,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P,D",""},{"b8c6",9,"A,N,Fischer,Kasparov,Karpov,Carlsen,P,Tal",""},{"e7e6",2,"N,Karpov,D,Petrosian,P",""}},
+["1069116878_1377058062"]={{"d2d4",9,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""},{"f1b5",7,"N,D,Carlsen,Karpov,Kasparov",""}},
+["576831495_1447332823"]={{"c5d4",9,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
+["1037431278_4276515674"]={{"f3d4",9,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
+["3573587226_315914027"]={{"g8f6",9,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
+["559415538_160193137"]={{"b1c3",9,"A,N,Tal,Fischer,Kasparov,Karpov,Carlsen,P",""}},
+["4117855940_2409357712"]={{"a7a6",9,"A,N,Fischer,Kasparov,Carlsen,Tal,P,Karpov",""},{"g7g6",8,"A,Tal,N,Fischer,Kasparov,G",""},{"e7e6",1,"N,Karpov",""},{"b8c6",4,"A,N,Kasparov",""}},
+["2796262303_1339762579"]={{"c1e3",9,"A,Fischer,Kasparov,N,Carlsen",""},{"c1g5",1,"A,Fischer,Kasparov,N,Tal",""},{"f1e2",1,"N,P,Karpov,Fischer",""},{"f1c4",4,"A,N,Fischer",""}},
+["1100177793_2580135248"]={{"e7e5",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2829598037_1331400788"]={{"d4b3",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2314530015_2576341992"]={{"c8e6",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2555780374_627764588"]={{"f2f3",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["503612476_1592470749"]={{"f8e7",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2010576684_2404865301"]={{"d1d2",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2675115186_54678336"]={{"e8g8",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["792556611_3072313273"]={{"e1c1",9,"A,Fischer,Kasparov,N,Carlsen",""}},
 ["3789190978_1233025979"]={{"e7e6",1,"A,Fischer,Kasparov,N,Tal",""}},
 ["3474047575_472934074"]={{"f2f4",1,"A,Fischer,Kasparov,N,Tal",""}},
 ["3663598249_426568492"]={{"f8e7",1,"A,Fischer,Kasparov,N,Tal",""}},
@@ -5544,19 +5748,19 @@ local BOOK = {
 ["700613239_1208453265"]={{"e8g8",1,"N,P,Karpov,Fischer",""}},
 ["3671122500_362291208"]={{"c1e3",1,"N",""}},
 ["1038618714_3280648907"]={{"c8e6",1,"N",""}},
-["2981964649_2396004641"]={{"c1e3",1,"A,Tal,N,Fischer,Kasparov",""}},
-["1451612535_1489157090"]={{"f8g7",1,"A,Tal,N,Fischer,Kasparov",""}},
-["2929767860_3134938719"]={{"f2f3",1,"A,Tal,N,Fischer,Kasparov",""}},
-["686959774_3243941870"]={{"e8g8",1,"A,Tal,N,Fischer,Kasparov",""}},
-["2562481263_1963395863"]={{"d1d2",1,"A,Tal,N,Fischer,Kasparov",""}},
-["1880731633_4178709826"]={{"b8c6",1,"A,Tal,N,Fischer,Kasparov",""}},
-["1061994160_3150427485"]={{"f1c4",1,"A,Tal,N,Fischer,Kasparov",""}},
-["1650065155_3935275583"]={{"c8d7",1,"A,Tal,N,Fischer,Kasparov",""}},
-["53293052_2089643573"]={{"e1c1",1,"A,Tal,N,Fischer,Kasparov",""}},
-["2669409696_3563006871"]={{"d2d4",3,"A,N,Kasparov,Karpov,Carlsen,P",""},{"f1b5",1,"N,Fischer,P,Carlsen,Karpov",""}},
-["2193840233_3490684238"]={{"c5d4",3,"A,N,Kasparov,Karpov,Carlsen,P",""}},
-["2641848704_2024629699"]={{"f3d4",3,"A,N,Kasparov,Karpov,Carlsen,P",""}},
-["1973552500_2493473202"]={{"g7g6",1,"N,P,Karpov,Carlsen",""},{"g8f6",2,"A,N,Kasparov,Karpov,Carlsen",""},{"e7e5",4,"A,N,Kasparov",""}},
+["2981964649_2396004641"]={{"c1e3",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["1451612535_1489157090"]={{"f8g7",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["2929767860_3134938719"]={{"f2f3",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["686959774_3243941870"]={{"e8g8",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["2562481263_1963395863"]={{"d1d2",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["1880731633_4178709826"]={{"b8c6",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["1061994160_3150427485"]={{"f1c4",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["1650065155_3935275583"]={{"c8d7",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["53293052_2089643573"]={{"e1c1",8,"A,Tal,N,Fischer,Kasparov,G",""}},
+["2669409696_3563006871"]={{"d2d4",9,"A,N,Kasparov,Karpov,Carlsen,P,Tal",""},{"f1b5",8,"N,Fischer,P,Carlsen,Karpov,D",""}},
+["2193840233_3490684238"]={{"c5d4",9,"A,N,Kasparov,Karpov,Carlsen,P,Tal",""}},
+["2641848704_2024629699"]={{"f3d4",9,"A,N,Kasparov,Karpov,Carlsen,P,Tal",""}},
+["1973552500_2493473202"]={{"g7g6",1,"N,P,Karpov,Carlsen",""},{"g8f6",9,"A,N,Kasparov,Karpov,Carlsen,Tal",""},{"e7e5",7,"A,N,Kasparov",""}},
 ["829313241_2513740035"]={{"c2c4",1,"N,P,Karpov,Carlsen",""}},
 ["956609982_1507290759"]={{"f8g7",1,"N",""},{"g8f6",4,"N,P,Karpov,Carlsen",""}},
 ["3240221053_3150875450"]={{"c1e3",1,"N",""}},
@@ -5575,14 +5779,14 @@ local BOOK = {
 ["2062149546_2240548900"]={{"b8c6",1,"N,Karpov",""}},
 ["901576427_3344541755"]={{"c1e3",1,"N,Karpov",""}},
 ["3531867381_290140920"]={{"c8d7",1,"N,Karpov",""}},
-["2180683932_2412203240"]={{"b1c3",2,"A,N,Kasparov,Karpov,Carlsen",""}},
-["1439950506_164689673"]={{"e7e5",1,"A,Kasparov,N,Carlsen",""},{"d7d6",1,"N,Karpov",""}},
-["3169368702_3745700365"]={{"d4b5",1,"A,Kasparov,N,Carlsen",""}},
-["2039338638_2832372512"]={{"d7d6",1,"A,Kasparov,N,Carlsen",""}},
-["2524602273_1816935846"]={{"c1g5",1,"A,Kasparov,N,Carlsen",""}},
-["3507207036_1793679758"]={{"a7a6",1,"A,Kasparov,N,Carlsen",""}},
-["2194757159_2863245197"]={{"b5a3",1,"A,Kasparov,N,Carlsen",""}},
-["3046829892_3862000861"]={{"b7b5",1,"A,Kasparov,N,Carlsen",""}},
+["2180683932_2412203240"]={{"b1c3",9,"A,N,Kasparov,Karpov,Carlsen,Tal",""}},
+["1439950506_164689673"]={{"e7e5",9,"A,Kasparov,N,Carlsen,Tal",""},{"d7d6",1,"N,Karpov",""}},
+["3169368702_3745700365"]={{"d4b5",9,"A,Kasparov,N,Carlsen,Tal",""}},
+["2039338638_2832372512"]={{"d7d6",9,"A,Kasparov,N,Carlsen,Tal",""}},
+["2524602273_1816935846"]={{"c1g5",9,"A,Kasparov,N,Carlsen,Tal",""}},
+["3507207036_1793679758"]={{"a7a6",9,"A,Kasparov,N,Carlsen,Tal",""}},
+["2194757159_2863245197"]={{"b5a3",9,"A,Kasparov,N,Carlsen,Tal",""}},
+["3046829892_3862000861"]={{"b7b5",9,"A,Kasparov,N,Carlsen,Tal",""}},
 ["2236580305_3687249419"]={{"g5f6",1,"A,Kasparov",""},{"c3d5",4,"A,N,Carlsen,Kasparov",""}},
 ["1700689324_3600788345"]={{"g7f6",1,"A,Kasparov",""}},
 ["871502089_1269970400"]={{"c3d5",1,"A,Kasparov",""}},
@@ -5613,14 +5817,14 @@ local BOOK = {
 ["2948717619_481899536"]={{"c8d7",1,"N,Karpov,A,Kasparov",""}},
 ["3467971788_2327564314"]={{"f2f4",1,"N,Karpov",""}},
 ["3690650674_2414304652"]={{"f8e7",1,"N,Karpov",""}},
-["3723474260_1138834998"]={{"g8f6",1,"P,Karpov,N,Carlsen",""}},
-["699869372_1488524140"]={{"e4e5",1,"P,Karpov,N,Carlsen",""}},
-["705133469_1810079175"]={{"f6d5",1,"P,Karpov,N,Carlsen",""}},
-["3450278551_3511240909"]={{"d2d4",1,"P,Karpov,N,Carlsen",""}},
-["3498032990_3575250452"]={{"c5d4",1,"P,Karpov,N,Carlsen",""}},
-["3486224055_2109408921"]={{"g1f3",1,"P,Karpov,N,Carlsen",""}},
-["1494136184_2074060712"]={{"b8c6",1,"P,Karpov,N,Carlsen",""}},
-["375104569_961159095"]={{"c3d4",1,"P,Karpov",""},{"f1c4",4,"N,P,Carlsen,Karpov",""}},
+["3723474260_1138834998"]={{"g8f6",8,"P,Karpov,N,Carlsen",""}},
+["699869372_1488524140"]={{"e4e5",8,"P,Karpov,N,Carlsen",""}},
+["705133469_1810079175"]={{"f6d5",8,"P,Karpov,N,Carlsen",""}},
+["3450278551_3511240909"]={{"d2d4",8,"P,Karpov,N,Carlsen",""}},
+["3498032990_3575250452"]={{"c5d4",8,"P,Karpov,N,Carlsen",""}},
+["3486224055_2109408921"]={{"g1f3",8,"P,Karpov,N,Carlsen",""}},
+["1494136184_2074060712"]={{"b8c6",8,"P,Karpov,N,Carlsen",""}},
+["375104569_961159095"]={{"c3d4",1,"P,Karpov",""},{"f1c4",8,"N,P,Carlsen,Karpov",""}},
 ["2734241656_114875155"]={{"d7d6",1,"P,Karpov",""}},
 ["1292811863_3259397525"]={{"f1c4",1,"P,Karpov",""}},
 ["270270436_2467187447"]={{"d5b6",1,"P,Karpov",""}},
@@ -5631,13 +5835,13 @@ local BOOK = {
 ["1979170348_3296565653"]={{"d4e5",1,"P,Karpov",""}},
 ["3060067276_1219671554"]={{"d8d1",1,"P,Karpov",""}},
 ["3297407814_3602657495"]={{"e1d1",1,"P,Karpov",""}},
-["1532195559_2499708000"]={{"c5d4",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
-["1156006670_1012694253"]={{"c2c3",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
-["3749914996_4011028578"]={{"d4c3",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
-["298549229_3102408246"]={{"b1c3",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
-["1745963374_1722390512"]={{"b8c6",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
-["658790447_612118511"]={{"g1f3",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
-["2978046944_576229086"]={{"d7d6",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
+["1532195559_2499708000"]={{"c5d4",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"}},
+["1156006670_1012694253"]={{"c2c3",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"}},
+["3749914996_4011028578"]={{"d4c3",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"}},
+["298549229_3102408246"]={{"b1c3",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"}},
+["1745963374_1722390512"]={{"b8c6",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"}},
+["658790447_612118511"]={{"g1f3",8,"A,G,Tal,Morphy,Alien","Sicilian Defence: Smith-Morra Gambit"}},
+["2978046944_576229086"]={{"d7d6",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"},{"e7e6",8,"A,G,Tal,Morphy,Alien","Sicilian: Smith-Morra Gambit"}},
 ["1584851663_3871744088"]={{"f1c4",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
 ["56863612_3079544634"]={{"e7e6",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
 ["765992553_3804234299"]={{"e1g1",1,"A,G,Tal,Morphy","Sicilian Defence: Smith-Morra Gambit"}},
@@ -5646,12 +5850,12 @@ local BOOK = {
 ["2026131472_2852325139"]={{"f8e7",1,"A,G,Tal","Sicilian Defence: Smith-Morra Gambit"}},
 ["286663424_2076147419"]={{"f1d1",1,"A,G,Tal","Sicilian Defence: Smith-Morra Gambit"}},
 ["3049162126_3303118377"]={{"e8g8",1,"A,G,Tal","Sicilian Defence: Smith-Morra Gambit"}},
-["2460131608_381258072"]={{"b8c6",2,"A,D,Petrosian,N,Tal",""}},
-["3723997273_1416376647"]={{"f2f4",1,"A,N,Tal",""},{"g2g3",1,"D,Petrosian",""}},
-["3367526567_1362148561"]={{"g7g6",1,"A,N,Tal",""}},
-["2356425994_1350270048"]={{"g1f3",1,"A,N,Tal",""}},
-["447811269_1449123153"]={{"f8g7",1,"A,N,Tal",""}},
-["3801375238_3024500972"]={{"f1c4",1,"A",""},{"f1b5",4,"A,N,Tal",""}},
+["2460131608_381258072"]={{"b8c6",7,"A,D,Petrosian,N,Tal,Kasparov",""}},
+["3723997273_1416376647"]={{"f2f4",7,"A,N,Tal,Kasparov",""},{"g2g3",1,"D,Petrosian",""}},
+["3367526567_1362148561"]={{"g7g6",7,"A,N,Tal,Kasparov",""}},
+["2356425994_1350270048"]={{"g1f3",7,"A,N,Tal,Kasparov",""}},
+["447811269_1449123153"]={{"f8g7",7,"A,N,Tal,Kasparov",""}},
+["3801375238_3024500972"]={{"f1c4",1,"A",""},{"f1b5",7,"A,N,Tal,Kasparov",""}},
 ["3212911541_3842901902"]={{"e7e6",1,"A",""}},
 ["2437584544_2956991119"]={{"f4f5",1,"A",""}},
 ["3027739608_1100806174"]={{"g6f5",1,"A",""}},
@@ -5669,8 +5873,8 @@ local BOOK = {
 ["704681465_793419110"]={{"g1e2",1,"D,Petrosian",""}},
 ["3923895959_1935601102"]={{"e8g8",1,"D,Petrosian",""}},
 ["1504679526_3338893623"]={{"e1g1",1,"D,Petrosian",""}},
-["4008476121_1270530866"]={{"g7g6",1,"N,Fischer,P,Carlsen,Karpov",""}},
-["2854234228_1257309059"]={{"b5c6",1,"N,Fischer,P,Carlsen,Karpov",""}},
+["4008476121_1270530866"]={{"g7g6",8,"N,Fischer,P,Carlsen,Karpov,D",""}},
+["2854234228_1257309059"]={{"b5c6",1,"N,Fischer,P,Carlsen,Karpov",""},{"e1g1",8,"N,D,Carlsen,Karpov",""}},
 ["2094683841_4132427200"]={{"d7c6",1,"N,Fischer,P,Carlsen,Karpov",""}},
 ["572682902_3797946734"]={{"d2d3",1,"N,Fischer,P,Carlsen,Karpov",""}},
 ["1567304802_604598833"]={{"f8g7",1,"N,Fischer,P,Carlsen,Karpov",""}},
@@ -5678,12 +5882,12 @@ local BOOK = {
 ["1830413984_1752434310"]={{"g8f6",1,"N,Fischer,P,Carlsen,Karpov",""}},
 ["2571205448_1932274652"]={{"b1c3",1,"N,Fischer",""}},
 ["1298662782_4114321469"]={{"e8g8",1,"N,Fischer",""}},
-["1313793463_3455178155"]={{"c8d7",1,"N,D,Carlsen,Karpov",""}},
-["792343880_1542664609"]={{"b5d7",1,"N,D,Carlsen,Karpov",""}},
-["1676363499_1844596080"]={{"d8d7",1,"N,D,Carlsen,Karpov",""}},
-["4051291445_3544064538"]={{"e1g1",1,"N",""},{"c2c4",4,"N,D,Carlsen,Karpov",""}},
-["383142334_601698190"]={{"b8c6",1,"N",""}},
-["1501780223_1627953041"]={{"f1e1",1,"N",""}},
+["1313793463_3455178155"]={{"c8d7",7,"N,D,Carlsen,Karpov,Kasparov",""}},
+["792343880_1542664609"]={{"b5d7",7,"N,D,Carlsen,Karpov,Kasparov",""}},
+["1676363499_1844596080"]={{"d8d7",7,"N,D,Carlsen,Karpov,Kasparov",""}},
+["4051291445_3544064538"]={{"e1g1",7,"N,D,Carlsen,Kasparov",""},{"c2c4",4,"N,D,Carlsen,Karpov",""}},
+["383142334_601698190"]={{"b8c6",7,"N,D,Carlsen,Kasparov",""}},
+["1501780223_1627953041"]={{"f1e1",1,"N",""},{"c2c3",7,"N,D,Carlsen,Kasparov",""}},
 ["527826371_3111418117"]={{"g8f6",1,"N",""}},
 ["3945619499_2720814175"]={{"c2c3",1,"N",""}},
 ["1883834961_1902336208"]={{"e7e6",1,"N",""}},
@@ -5691,17 +5895,17 @@ local BOOK = {
 ["1129976461_545125128"]={{"c5d4",1,"N",""}},
 ["1559110500_2296318853"]={{"c3d4",1,"N",""}},
 ["3897339941_3075329825"]={{"d6d5",1,"N",""}},
-["100718895_3112419357"]={{"d2d4",5,"A,P,N,Fischer,Kasparov,Karpov,Tal,Carlsen,G",""}},
-["467170534_3184752324"]={{"d7d5",5,"A,P,N,Fischer,Kasparov,Karpov,Tal,Carlsen,G",""}},
-["1055899996_507536894"]={{"b1c3",2,"A,N,Fischer,Kasparov,Karpov,Tal",""},{"e4e5",1,"N,A,G,Tal",""},{"b1d2",1,"N,Karpov,P,Carlsen",""},{"e4d5",1,"P",""}},
-["3938893674_2555895327"]={{"f8b4",1,"A,Fischer,Kasparov,N,Tal",""},{"g8f6",1,"N,Karpov,A,Fischer,Kasparov",""}},
-["1054257739_4218119812"]={{"e4e5",1,"A,Fischer,Kasparov,N,Tal",""}},
-["1030152554_3358713903"]={{"c7c5",1,"A,Fischer,Kasparov,N,Tal",""}},
-["1395020414_3025274762"]={{"a2a3",1,"A,Fischer,Kasparov,N,Tal",""}},
-["627514062_32080881"]={{"b4c3",1,"A,Fischer,Kasparov,N,Tal",""}},
-["1429548765_3979355114"]={{"b2c3",1,"A,Fischer,Kasparov,N,Tal",""}},
-["975412766_1978607406"]={{"g8e7",1,"A,Fischer,Kasparov,N,Tal",""}},
-["1339111265_1318673439"]={{"d1g4",1,"A,Fischer,Kasparov,N,Tal",""}},
+["100718895_3112419357"]={{"d2d4",8,"A,P,N,Fischer,Kasparov,Karpov,Tal,Carlsen,G","French: Advance Milner-Barry Gambit"},{"g1f3",5,"A,G,Alien,Tal","French: Wing Gambit"}},
+["467170534_3184752324"]={{"d7d5",8,"A,P,N,Fischer,Kasparov,Karpov,Tal,Carlsen,G","French: Advance Milner-Barry Gambit"}},
+["1055899996_507536894"]={{"b1c3",8,"A,N,Fischer,Kasparov,Karpov,Tal",""},{"e4e5",7,"N,A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"},{"b1d2",1,"N,Karpov,P,Carlsen",""},{"e4d5",1,"P",""}},
+["3938893674_2555895327"]={{"f8b4",8,"A,Fischer,Kasparov,N,Tal",""},{"g8f6",1,"N,Karpov,A,Fischer,Kasparov",""}},
+["1054257739_4218119812"]={{"e4e5",8,"A,Fischer,Kasparov,N,Tal",""}},
+["1030152554_3358713903"]={{"c7c5",8,"A,Fischer,Kasparov,N,Tal",""}},
+["1395020414_3025274762"]={{"a2a3",8,"A,Fischer,Kasparov,N,Tal",""}},
+["627514062_32080881"]={{"b4c3",8,"A,Fischer,Kasparov,N,Tal",""}},
+["1429548765_3979355114"]={{"b2c3",8,"A,Fischer,Kasparov,N,Tal",""}},
+["975412766_1978607406"]={{"g8e7",8,"A,Fischer,Kasparov,N,Tal",""}},
+["1339111265_1318673439"]={{"d1g4",8,"A,Fischer,Kasparov,N,Tal",""}},
 ["289373728_563817213"]={{"d8c7",1,"A,Fischer,Kasparov",""},{"e8g8",4,"A,N,Tal,Kasparov",""}},
 ["802211484_3613982397"]={{"g4g7",1,"A,Fischer,Kasparov",""}},
 ["2459649576_2979617767"]={{"h8g8",1,"A,Fischer,Kasparov",""}},
@@ -5724,12 +5928,12 @@ local BOOK = {
 ["2783289311_3587239632"]={{"d1d2",1,"N,Karpov",""}},
 ["1296067649_1506142341"]={{"b8c6",1,"N,Karpov",""}},
 ["34962688_454054042"]={{"e1c1",1,"N,Karpov",""}},
-["1029673597_756738901"]={{"c7c5",1,"N,A,G,Tal",""}},
-["1394549097_1366885616"]={{"c2c3",1,"N,A,G,Tal",""}},
-["3363523347_2184579199"]={{"b8c6",1,"N,A,G,Tal",""}},
-["2267961938_3236147296"]={{"g1f3",1,"N,A,G,Tal",""}},
-["300638621_3334934865"]={{"d8b6",1,"N,A,G,Tal",""}},
-["1850243705_1105868218"]={{"a2a3",1,"N",""},{"f1d3",4,"A,G,Tal",""}},
+["1029673597_756738901"]={{"c7c5",7,"N,A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["1394549097_1366885616"]={{"c2c3",7,"N,A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["3363523347_2184579199"]={{"b8c6",7,"N,A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["2267961938_3236147296"]={{"g1f3",7,"N,A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["300638621_3334934865"]={{"d8b6",7,"N,A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["1850243705_1105868218"]={{"a2a3",1,"N",""},{"f1d3",7,"A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
 ["403256009_4098994625"]={{"c5c4",1,"N",""}},
 ["426643220_3373304082"]={{"b2b4",1,"N",""}},
 ["3645436577_613061839"]={{"c4b3",1,"N",""}},
@@ -5760,13 +5964,13 @@ local BOOK = {
 ["1938522340_1903633615"]={{"c8g4",1,"P",""}},
 ["4051618851_934130590"]={{"b1d2",1,"P",""}},
 ["709024495_1392463456"]={{"b8d7",1,"P",""}},
-["1859481616_3660914459"]={{"d2d4",14,"A,D,P,N,G,Tal,Petrosian,Karpov,Alien,Capablanca,Carlsen,Kasparov",""},{"g1f3",1,"N",""}},
-["1930288601_3731204546"]={{"d7d5",14,"A,D,P,N,G,Tal,Petrosian,Karpov,Alien,Capablanca,Carlsen,Kasparov",""}},
-["1446668387_2113321720"]={{"b1c3",8,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca,Carlsen",""},{"e4e5",2,"A,N,Carlsen,Karpov,Tal",""},{"e4d5",2,"A,P,N,Kasparov",""},{"f2f3",1,"A,N,Tal",""},{"b1d2",1,"A,G,Tal,Alien",""}},
-["2182288981_4225827097"]={{"d5e4",8,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca,Carlsen",""}},
-["2509064341_2942381466"]={{"c3e4",8,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca,Carlsen",""}},
-["928399271_3841349942"]={{"c8f5",4,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca","Caro-Kann: Martian Gambit"},{"b8d7",1,"D,Karpov,P,Carlsen",""},{"g8f6",4,"A,G,Tal,Alien","Caro-Kann: Alien Gambit"}},
-["122113109_931069267"]={{"e4g3",1,"D,Petrosian,Karpov,P,Capablanca",""},{"e4g5",3,"A,G,Tal,Alien","Caro-Kann: Martian Gambit"}},
+["1859481616_3660914459"]={{"d2d4",14,"A,D,P,N,G,Tal,Petrosian,Karpov,Alien,Capablanca,Carlsen,Kasparov","Caro-Kann: Alien Gambit"},{"g1f3",1,"N",""}},
+["1930288601_3731204546"]={{"d7d5",14,"A,D,P,N,G,Tal,Petrosian,Karpov,Alien,Capablanca,Carlsen,Kasparov","Caro-Kann: Alien Gambit"}},
+["1446668387_2113321720"]={{"b1c3",8,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca,Carlsen","Caro-Kann: Alien Gambit"},{"e4e5",8,"A,N,Carlsen,Karpov,Tal,Kasparov",""},{"e4d5",7,"A,P,N,Kasparov,Carlsen",""},{"f2f3",7,"A,N,Tal,G,Morphy","Caro-Kann: Fantasy Variation"},{"b1d2",1,"A,G,Tal,Alien",""}},
+["2182288981_4225827097"]={{"d5e4",8,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca,Carlsen","Caro-Kann: Alien Gambit"}},
+["2509064341_2942381466"]={{"c3e4",8,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca,Carlsen","Caro-Kann: Alien Gambit"}},
+["928399271_3841349942"]={{"c8f5",7,"A,D,G,Tal,Petrosian,Karpov,Alien,P,Capablanca","Caro-Kann: Martian Gambit"},{"b8d7",1,"D,Karpov,P,Carlsen",""},{"g8f6",8,"A,G,Tal,Alien","Caro-Kann: Alien Gambit"}},
+["122113109_931069267"]={{"e4g3",1,"D,Petrosian,Karpov,P,Capablanca",""},{"e4g5",7,"A,G,Tal,Alien","Caro-Kann: Martian Gambit"}},
 ["896623973_577042667"]={{"f5g6",1,"D,Petrosian,Karpov,P,Capablanca",""}},
 ["1230444601_3764244273"]={{"h2h4",1,"D,Petrosian,Karpov,P,Capablanca",""}},
 ["992889991_2774822616"]={{"h7h6",1,"D,Petrosian,Karpov,P,Capablanca",""}},
@@ -5794,8 +5998,8 @@ local BOOK = {
 ["1856101152_3984312706"]={{"f6e4",1,"D,Karpov",""}},
 ["2015817484_488669199"]={{"e2e4",1,"D,Karpov",""}},
 ["1984219235_106112807"]={{"d8c7",1,"D,Karpov",""}},
-["1435122498_1319908435"]={{"c8f5",2,"A,N,Carlsen,Karpov,Tal",""}},
-["1704675504_2636419126"]={{"g1f3",1,"N,Carlsen,Karpov",""},{"b1c3",1,"A",""},{"h2h4",4,"A,Tal",""}},
+["1435122498_1319908435"]={{"c8f5",8,"A,N,Carlsen,Karpov,Tal,Kasparov",""}},
+["1704675504_2636419126"]={{"g1f3",1,"N,Carlsen,Karpov",""},{"b1c3",1,"A",""},{"h2h4",8,"A,Tal,N,Kasparov,Carlsen",""}},
 ["4083053439_2600481031"]={{"e7e6",1,"N,Carlsen,Karpov",""}},
 ["3717580394_3461229574"]={{"f1e2",1,"N,Carlsen,Karpov",""}},
 ["350661959_3901460960"]={{"c6c5",1,"N,Carlsen,Karpov",""}},
@@ -5810,13 +6014,13 @@ local BOOK = {
 ["1071210868_1829435759"]={{"g8e7",1,"A",""}},
 ["1244383243_1451000414"]={{"h2h4",1,"A",""}},
 ["944938165_323298231"]={{"h7h6",1,"A",""}},
-["1262051440_2178756235"]={{"c6d5",2,"A,P,N,Kasparov",""}},
-["1704989525_2660931248"]={{"c2c4",1,"A,N,Kasparov",""},{"f1d3",1,"P",""}},
-["1842017842_1385781556"]={{"g8f6",1,"A,N,Kasparov",""}},
-["2576509914_1237415022"]={{"b1c3",1,"A,N,Kasparov",""}},
-["1304106476_3486961551"]={{"e7e6",1,"A,N,Kasparov",""}},
-["1668325625_2593706638"]={{"g1f3",1,"A,N,Kasparov",""}},
-["4122319670_2629596095"]={{"f8b4",1,"A,N,Kasparov",""}},
+["1262051440_2178756235"]={{"c6d5",7,"A,P,N,Kasparov,Carlsen",""}},
+["1704989525_2660931248"]={{"c2c4",7,"A,N,Kasparov,Carlsen",""},{"f1d3",1,"P",""}},
+["1842017842_1385781556"]={{"g8f6",7,"A,N,Kasparov,Carlsen",""}},
+["2576509914_1237415022"]={{"b1c3",7,"A,N,Kasparov,Carlsen",""}},
+["1304106476_3486961551"]={{"e7e6",7,"A,N,Kasparov,Carlsen",""}},
+["1668325625_2593706638"]={{"g1f3",7,"A,N,Kasparov,Carlsen",""}},
+["4122319670_2629596095"]={{"f8b4",7,"A,N,Kasparov,Carlsen",""}},
 ["564499991_4286630692"]={{"c4d5",1,"A,N,Kasparov",""}},
 ["528115641_572563871"]={{"f6d5",1,"A,N,Kasparov",""}},
 ["3976876427_1079451862"]={{"f1d3",1,"A",""}},
@@ -5834,10 +6038,10 @@ local BOOK = {
 ["532884045_735860232"]={{"g8f6",1,"N",""}},
 ["3952850853_813988690"]={{"f1d3",1,"N",""}},
 ["896867128_1415075345"]={{"f8e7",1,"N",""}},
-["3496538441_108493641"]={{"d5e4",1,"A,N,Tal",""}},
-["3354832777_1391941578"]={{"f3e4",1,"A,N,Tal",""}},
-["871595122_3554630604"]={{"e7e5",1,"A,N,Tal",""}},
-["3670548646_88962760"]={{"g1f3",1,"A,N,Tal",""}},
+["3496538441_108493641"]={{"d5e4",7,"A,N,Tal,G,Morphy","Caro-Kann: Fantasy Variation"}},
+["3354832777_1391941578"]={{"f3e4",7,"A,N,Tal,G,Morphy","Caro-Kann: Fantasy Variation"}},
+["871595122_3554630604"]={{"e7e5",7,"A,N,Tal,G,Morphy","Caro-Kann: Fantasy Variation"}},
+["3670548646_88962760"]={{"g1f3",7,"A,N,Tal,G,Morphy","Caro-Kann: Fantasy Variation"}},
 ["1275927401_57268217"]={{"e5d4",1,"A",""},{"c8g4",4,"A,N,Tal",""}},
 ["1149635856_565034946"]={{"f1c4",1,"A",""}},
 ["429083811_1894088864"]={{"g8f6",1,"A",""}},
@@ -5850,11 +6054,11 @@ local BOOK = {
 ["1377800422_2690849799"]={{"c8g4",1,"P",""}},
 ["3505052705_3870919510"]={{"d1b3",1,"P",""}},
 ["19672284_306855527"]={{"d8d7",1,"P",""}},
-["3272516175_4289623148"]={{"e4g5",4,"A,G,Tal,Alien","Caro-Kann: Alien Gambit"}},
-["913916493_3626846197"]={{"h7h6",3,"A,G,Tal,Alien","Caro-Kann: Alien Gambit declined with ...e6"},{"e7e6",1,"A,G,Alien","Caro-Kann: Alien Gambit declined with ...e6"}},
-["1926630054_3285254023"]={{"g5f7",3,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"},{"g5e6",4,"A,G,Alien,Tal","Martian Gambit"}},
-["2469040346_3876042754"]={{"e8f7",3,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"}},
-["3199902970_2929175784"]={{"d1f3",3,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"},{"g1f3",4,"A,G,Alien,Tal",""}},
+["3272516175_4289623148"]={{"e4g5",8,"A,G,Tal,Alien","Caro-Kann: Alien Gambit"}},
+["913916493_3626846197"]={{"h7h6",8,"A,G,Tal,Alien","Caro-Kann: Alien Gambit declined with ...e6"},{"e7e6",1,"A,G,Alien","Caro-Kann: Alien Gambit declined with ...e6"}},
+["1926630054_3285254023"]={{"g5f7",8,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"},{"g5e6",4,"A,G,Alien,Tal","Martian Gambit"}},
+["2469040346_3876042754"]={{"e8f7",8,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"}},
+["3199902970_2929175784"]={{"d1f3",3,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"},{"g1f3",8,"A,G,Alien,Tal","Caro-Kann: Alien Gambit"}},
 ["4233451261_2278648504"]={{"f7g6",2,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"},{"f7g8",1,"A,G,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"}},
 ["3146004789_2834459620"]={{"f1d3",2,"A,G,Tal,Alien","Caro-Kann: Alien Gambit, Nxf7 sacrifice"}},
 ["2366013103_413419270"]={{"d5e4",1,"A,G,Tal,Alien",""}},
@@ -5866,14 +6070,14 @@ local BOOK = {
 ["3327941573_3921639351"]={{"h7h6",1,"A,G,Alien","Caro-Kann: Alien Gambit declined with ...e6"}},
 ["2196968238_4064464837"]={{"g5f3",1,"A,G,Alien","Caro-Kann: Alien Gambit declined with ...e6"}},
 ["1988243496_543302923"]={{"c6c5",1,"A,G,Alien","Caro-Kann: Alien Gambit declined with ...e6"}},
-["4063276119_285069002"]={{"f5g6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit declined with ...e6"},{"h7h6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit declined with ...e6"},{"e7e6",1,"A,G,Alien","Caro-Kann: Martian Gambit declined with ...e6"}},
+["4063276119_285069002"]={{"f5g6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit declined with ...e6"},{"h7h6",7,"A,G,Tal,Alien","Caro-Kann: Martian Gambit declined with ...e6"},{"e7e6",1,"A,G,Alien","Caro-Kann: Martian Gambit declined with ...e6"}},
 ["2383859979_3536124176"]={{"g1f3",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Ne6 sacrifice"}},
 ["416541380_3571472417"]={{"h7h6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Ne6 sacrifice"}},
 ["1551671855_3474841683"]={{"g5e6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Ne6 sacrifice"}},
 ["937510885_4238402827"]={{"f7e6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Ne6 sacrifice"}},
 ["1694529097_317003277"]={{"f3e5",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Ne6 sacrifice"}},
-["3063932092_184579768"]={{"g5f7",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
-["1466138304_802631997"]={{"e8f7",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
+["3063932092_184579768"]={{"g5f7",7,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
+["1466138304_802631997"]={{"e8f7",7,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
 ["2062764768_1715938775"]={{"d1h5",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
 ["3322320010_2255226593"]={{"f5g6",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
 ["3122719190_1146433851"]={{"f1c4",1,"A,G,Tal,Alien","Caro-Kann: Martian Gambit, Qh5+ trap"}},
@@ -5892,11 +6096,11 @@ local BOOK = {
 ["2319641477_829825948"]={{"g6d3",1,"A,G,Alien","Caro-Kann: Martian Gambit declined with ...e6"}},
 ["3890295189_4222476028"]={{"d1d3",1,"A,G,Alien","Caro-Kann: Martian Gambit declined with ...e6"}},
 ["2365182911_1732474872"]={{"b8d7",1,"A,G,Alien","Caro-Kann: Martian Gambit declined with ...e6"}},
-["234674560_1331613222"]={{"e4d5",2,"A,N,D,Carlsen",""}},
-["285200787_3010812501"]={{"d8d5",1,"A,N,D,Carlsen",""},{"g8f6",1,"N",""}},
-["4052570883_642695253"]={{"b1c3",1,"A,N,D,Carlsen",""}},
-["631516469_2690218932"]={{"d5a5",1,"A,N,D,Carlsen",""},{"d5d6",4,"N,D,Carlsen",""}},
-["4002971333_3377816261"]={{"d2d4",1,"A,N,D,Carlsen",""}},
+["234674560_1331613222"]={{"e4d5",6,"A,N,D,Carlsen,G,Tal,Alien","Scandinavian: Icelandic Gambit"}},
+["285200787_3010812501"]={{"d8d5",5,"A,N,D,Carlsen,G,Alien","Scandinavian: Blackburne-Kloosterboer"},{"g8f6",6,"N,A,G,Tal,Alien","Scandinavian: Icelandic Gambit"}},
+["4052570883_642695253"]={{"b1c3",5,"A,N,D,Carlsen,G,Alien","Scandinavian: Blackburne-Kloosterboer"}},
+["631516469_2690218932"]={{"d5a5",5,"A,N,D,Carlsen,G,Alien","Scandinavian: Blackburne-Kloosterboer"},{"d5d6",4,"N,D,Carlsen",""}},
+["4002971333_3377816261"]={{"d2d4",1,"A,N,D,Carlsen",""},{"b2b4",5,"A,G,Alien","Scandinavian: Blackburne-Kloosterboer"}},
 ["4081111820_3439711260"]={{"g8f6",1,"A,N,D,Carlsen",""}},
 ["119033572_3596482886"]={{"g1f3",1,"A,N,D,Carlsen",""}},
 ["2447209771_3497613431"]={{"c7c6",1,"A",""},{"c8f5",4,"N,D,Carlsen",""}},
@@ -5906,7 +6110,7 @@ local BOOK = {
 ["2784916707_119933714"]={{"f5d3",1,"A",""}},
 ["683217186_1496832492"]={{"d1d3",1,"A",""}},
 ["1134686984_3319361768"]={{"e7e6",1,"A",""}},
-["3836169339_2821551887"]={{"d2d4",1,"N",""}},
+["3836169339_2821551887"]={{"d2d4",1,"N",""},{"c2c4",6,"A,G,Tal,Alien","Scandinavian: Icelandic Gambit"}},
 ["4185907634_2893922774"]={{"f6d5",1,"N",""}},
 ["185587584_3456778399"]={{"g1f3",1,"N",""}},
 ["2647321679_3358515630"]={{"g7g6",1,"N",""}},
@@ -5967,10 +6171,10 @@ local BOOK = {
 ["4195712532_4012722975"]={{"e7e6",1,"N",""}},
 ["3571370753_3127072286"]={{"f1e2",1,"N",""}},
 ["497917996_2628185080"]={{"f8e7",1,"N",""}},
-["1621277435_3360022949"]={{"d7d5",10,"A,D,P,N,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Capablanca,G,Tal",""},{"g8f6",19,"A,D,P,N,G,Tal,Fischer,Kasparov,Karpov,Carlsen,Morphy,Petrosian,Capablanca",""},{"f7f5",2,"A,D,Fischer,N,Carlsen,P,Petrosian",""},{"e7e5",12,"A,G,Alien","Englund Gambit"}},
-["1167396673_1809248927"]={{"c2c4",7,"A,D,P,N,Petrosian,Fischer,Kasparov,Karpov,Capablanca,Carlsen,G,Tal",""},{"c1f4",1,"P,Carlsen",""},{"g1f3",1,"P,Capablanca,D,N,Carlsen,Karpov",""},{"b1c3",1,"A,N,Carlsen",""},{"e2e4",12,"A,G,Tal",""}},
-["1308617254_2815769883"]={{"e7e6",3,"A,P,N,Fischer,Karpov,Capablanca,D,Petrosian,Kasparov,Carlsen",""},{"d5c4",1,"N,P,Karpov,Petrosian",""},{"c7c6",3,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal",""}},
-["1664376627_4070252570"]={{"b1c3",3,"A,P,N,Fischer,Karpov,Capablanca,D,Petrosian,Kasparov,Carlsen",""},{"g1f3",4,"N,A,Carlsen,Kasparov",""}},
+["1621277435_3360022949"]={{"d7d5",28,"A,D,P,N,Petrosian,Fischer,Kasparov,Karpov,Carlsen,Capablanca,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"},{"g8f6",30,"A,D,P,N,G,Tal,Fischer,Kasparov,Karpov,Carlsen,Morphy,Petrosian,Capablanca","Budapest Gambit"},{"f7f5",6,"A,D,Fischer,N,Carlsen,P,Petrosian,Tal",""},{"e7e5",8,"A,G,Alien,Tal","Englund Gambit"}},
+["1167396673_1809248927"]={{"c2c4",8,"A,D,P,N,Petrosian,Fischer,Kasparov,Karpov,Capablanca,Carlsen,G,Tal,Alien","Albin Countergambit"},{"c1f4",8,"P,Carlsen,N,D,Karpov",""},{"g1f3",1,"P,Capablanca,D,N,Carlsen,Karpov",""},{"b1c3",8,"A,N,Carlsen,Tal",""},{"e2e4",12,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
+["1308617254_2815769883"]={{"e7e6",8,"A,P,N,Fischer,Karpov,Capablanca,D,Petrosian,Kasparov,Carlsen",""},{"d5c4",8,"N,P,Karpov,Petrosian,D,Carlsen",""},{"c7c6",7,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal","Slav Defence: Marshall Gambit"},{"e7e5",7,"A,G,Tal,Alien","Albin Countergambit"}},
+["1664376627_4070252570"]={{"b1c3",3,"A,P,N,Fischer,Karpov,Capablanca,D,Petrosian,Kasparov,Carlsen",""},{"g1f3",8,"N,A,Carlsen,Kasparov",""}},
 ["3072139525_1955372027"]={{"g8f6",2,"P,N,Fischer,Karpov,Capablanca,D,Petrosian,Kasparov,Carlsen",""},{"c7c5",1,"A,N,Kasparov",""}},
 ["1128643821_1876211361"]={{"c1g5",1,"N,Fischer,Capablanca,D,P,Karpov,Petrosian",""},{"c4d5",1,"P,Karpov,Capablanca,N,Kasparov,Carlsen",""}},
 ["70539312_1769073289"]={{"f8e7",1,"N,Fischer,Capablanca,D,P,Karpov,Petrosian",""}},
@@ -6005,14 +6209,14 @@ local BOOK = {
 ["2470842476_2017239529"]={{"f8e7",1,"A,N,Kasparov",""}},
 ["4204028796_2843793441"]={{"e1g1",1,"A,N,Kasparov",""}},
 ["490465271_1499714997"]={{"e8g8",1,"A,N,Kasparov",""}},
-["1192713741_906208422"]={{"g1f3",1,"N,P,Karpov,Petrosian",""}},
-["3520226754_807863703"]={{"g8f6",1,"N,P,Karpov,Petrosian",""}},
-["629864490_729753805"]={{"e2e3",1,"N,P,Karpov,Petrosian",""}},
-["2577388192_448236517"]={{"e7e6",1,"N,P,Karpov,Petrosian",""}},
-["3075762101_1341757156"]={{"f1c4",1,"N,P,Karpov,Petrosian",""}},
-["3416669371_2316963523"]={{"c7c5",1,"N,P,Karpov,Petrosian",""}},
-["2783350703_4135182694"]={{"e1g1",1,"N,P,Karpov,Petrosian",""}},
-["1112083236_110816498"]={{"a7a6",1,"N,P,Karpov,Petrosian",""}},
+["1192713741_906208422"]={{"g1f3",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["3520226754_807863703"]={{"g8f6",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["629864490_729753805"]={{"e2e3",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["2577388192_448236517"]={{"e7e6",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["3075762101_1341757156"]={{"f1c4",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["3416669371_2316963523"]={{"c7c5",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["2783350703_4135182694"]={{"e1g1",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
+["1112083236_110816498"]={{"a7a6",8,"N,P,Karpov,Petrosian,D,Carlsen",""}},
 ["294905471_3336186609"]={{"d1e2",1,"N",""},{"a2a4",4,"N,P,Karpov,Petrosian",""}},
 ["1460187493_1705119511"]={{"b7b5",1,"N",""}},
 ["1742594032_1482001857"]={{"c4b3",1,"N",""}},
@@ -6021,10 +6225,10 @@ local BOOK = {
 ["3919386614_656259751"]={{"b8d7",1,"N",""}},
 ["1228276241_2818094027"]={{"b1c3",1,"N",""}},
 ["2636086311_569313322"]={{"c5d4",1,"N",""}},
-["199357964_2435710748"]={{"g1f3",3,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal",""}},
-["2636434883_2533973549"]={{"g8f6",3,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal",""}},
-["1769754667_2354148215"]={{"b1c3",3,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal",""}},
-["3176476189_172411030"]={{"d5c4",1,"D,Petrosian,P,N,Carlsen,Karpov",""},{"e7e6",2,"A,N,Kasparov,Carlsen,G,Tal",""}},
+["199357964_2435710748"]={{"g1f3",7,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal","Semi-Slav: Botvinnik Variation"},{"b1c3",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["2636434883_2533973549"]={{"g8f6",7,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal","Semi-Slav: Botvinnik Variation"}},
+["1769754667_2354148215"]={{"b1c3",7,"A,D,N,Petrosian,Kasparov,P,Carlsen,Karpov,G,Tal","Semi-Slav: Botvinnik Variation"}},
+["3176476189_172411030"]={{"d5c4",1,"D,Petrosian,P,N,Carlsen,Karpov",""},{"e7e6",7,"A,N,Kasparov,Carlsen,G,Tal","Semi-Slav: Botvinnik Variation"}},
 ["3082656310_2609926443"]={{"a2a4",1,"D,Petrosian,P,N,Carlsen,Karpov",""}},
 ["3389879283_3927382154"]={{"c8f5",1,"D,Petrosian,P,N,Carlsen,Karpov",""}},
 ["4196139009_966769903"]={{"e2e3",1,"D,Petrosian,P,Karpov",""},{"f3e5",4,"D,P,N,Petrosian,Carlsen,Karpov",""}},
@@ -6035,7 +6239,7 @@ local BOOK = {
 ["663702842_186986478"]={{"e8g8",1,"D,Petrosian",""}},
 ["3567070473_1455064951"]={{"d1e2",1,"D,Petrosian",""}},
 ["2449898003_4123173521"]={{"b8d7",1,"D,Petrosian",""}},
-["2476645128_1594414487"]={{"e2e3",1,"N,Kasparov,A,Carlsen",""},{"c1g5",1,"A,Kasparov,G,Tal",""}},
+["2476645128_1594414487"]={{"e2e3",1,"N,Kasparov,A,Carlsen",""},{"c1g5",7,"A,Kasparov,G,Tal","Semi-Slav: Botvinnik Variation"}},
 ["797684098_1858107071"]={{"b8d7",1,"N,Kasparov,A,Carlsen",""}},
 ["2401281125_3995434963"]={{"f1d3",1,"N,Kasparov,A,Carlsen",""}},
 ["1372457208_2331595408"]={{"d5c4",1,"N,Kasparov,A,Carlsen",""}},
@@ -6045,9 +6249,9 @@ local BOOK = {
 ["1242876155_2993942206"]={{"a7a6",1,"N,Kasparov,A,Carlsen",""}},
 ["432940448_1915955389"]={{"e3e4",1,"N,Kasparov,A,Carlsen",""}},
 ["1822996143_902830513"]={{"c6c5",1,"N,Kasparov",""}},
-["3572465621_1504545215"]={{"d5c4",1,"A,Kasparov,G,Tal",""}},
-["3725052926_3363508226"]={{"e2e4",1,"A,Kasparov,G,Tal",""}},
-["2344005878_3903036002"]={{"b7b5",1,"A,Kasparov,G,Tal",""}},
+["3572465621_1504545215"]={{"d5c4",7,"A,Kasparov,G,Tal","Semi-Slav: Botvinnik Variation"}},
+["3725052926_3363508226"]={{"e2e4",7,"A,Kasparov,G,Tal","Semi-Slav: Botvinnik Variation"}},
+["2344005878_3903036002"]={{"b7b5",7,"A,Kasparov,G,Tal","Semi-Slav: Botvinnik Variation"}},
 ["3143884387_3579058356"]={{"e4e5",1,"A,Kasparov,G,Tal",""}},
 ["3100872002_3859715615"]={{"h7h6",1,"A,Kasparov,G,Tal",""}},
 ["4236035497_4260572781"]={{"g5h4",1,"A,Kasparov,G,Tal",""}},
@@ -6056,12 +6260,12 @@ local BOOK = {
 ["4005336713_4057767775"]={{"h6g5",1,"A,Kasparov",""}},
 ["69410211_2508096360"]={{"h4g5",1,"A,Kasparov",""}},
 ["3860550743_514830847"]={{"b8d7",1,"A,Kasparov",""}},
-["2499421971_3541945599"]={{"c2c4",16,"A,D,P,N,G,Tal,Fischer,Kasparov,Karpov,Carlsen,Petrosian,Capablanca",""},{"c1f4",1,"P",""},{"c1g5",1,"A,Morphy,N,Carlsen",""},{"g1f3",1,"N",""}},
-["2626732660_522060667"]={{"e7e6",6,"A,D,P,N,Fischer,Karpov,Carlsen,Petrosian,Capablanca,Tal",""},{"g7g6",6,"A,N,Fischer,Kasparov,Carlsen,D,Karpov,Tal,Petrosian,P",""},{"c7c5",2,"A,G,Tal,Kasparov,N,Fischer",""},{"d7d6",1,"N",""},{"e7e5",1,"A,G,Tal","Budapest Gambit"}},
-["2992338785_1246764666"]={{"g2g3",1,"P,Karpov,Carlsen,N,Petrosian",""},{"b1c3",3,"A,N,Fischer,Karpov,P,Capablanca,Carlsen,Tal",""},{"g1f3",2,"D,P,Karpov,Carlsen,Petrosian",""}},
-["2438835551_3124607908"]={{"d7d5",1,"P,Karpov,Carlsen,N,Petrosian",""}},
-["3026852069_430876830"]={{"f1g2",1,"P,Karpov,Carlsen,N,Petrosian",""}},
-["409474084_1199551250"]={{"f8e7",1,"P,Karpov,Carlsen,N",""},{"d5c4",4,"N,P,Karpov,Carlsen,Petrosian",""}},
+["2499421971_3541945599"]={{"c2c4",16,"A,D,P,N,G,Tal,Fischer,Kasparov,Karpov,Carlsen,Petrosian,Capablanca","Budapest Gambit"},{"c1f4",1,"P",""},{"c1g5",1,"A,Morphy,N,Carlsen",""},{"g1f3",1,"N",""}},
+["2626732660_522060667"]={{"e7e6",9,"A,D,P,N,Fischer,Karpov,Carlsen,Petrosian,Capablanca,Tal",""},{"g7g6",9,"A,N,Fischer,Kasparov,Carlsen,D,Karpov,Tal,Petrosian,P",""},{"c7c5",8,"A,G,Tal,Kasparov,N,Fischer,Carlsen","Benko Gambit Accepted"},{"d7d6",1,"N",""},{"e7e5",7,"A,G,Tal,Kasparov","Budapest Gambit"}},
+["2992338785_1246764666"]={{"g2g3",9,"P,Karpov,Carlsen,N,Petrosian,Capablanca",""},{"b1c3",7,"A,N,Fischer,Karpov,P,Capablanca,Carlsen,Tal,Kasparov",""},{"g1f3",2,"D,P,Karpov,Carlsen,Petrosian",""}},
+["2438835551_3124607908"]={{"d7d5",9,"P,Karpov,Carlsen,N,Petrosian,Capablanca",""}},
+["3026852069_430876830"]={{"f1g2",9,"P,Karpov,Carlsen,N,Petrosian,Capablanca",""}},
+["409474084_1199551250"]={{"f8e7",1,"P,Karpov,Carlsen,N",""},{"d5c4",9,"N,P,Karpov,Carlsen,Petrosian,Capablanca",""}},
 ["1908041524_2529413850"]={{"g1f3",1,"P,Karpov,Carlsen,N",""}},
 ["3883883771_2431085547"]={{"e8g8",1,"P,Karpov,Carlsen,N",""}},
 ["1462840330_616234770"]={{"e1g1",1,"P,Karpov,Carlsen,N",""}},
@@ -6072,8 +6276,8 @@ local BOOK = {
 ["3843921247_2709360132"]={{"b7b5",1,"P,Karpov,Carlsen,N,Petrosian",""}},
 ["3586718666_2626292946"]={{"c4c2",1,"P,Karpov,Carlsen",""}},
 ["145124433_1621751335"]={{"c8b7",1,"P,Karpov,Carlsen",""}},
-["1718749527_3427247515"]={{"f8b4",3,"A,N,Fischer,Karpov,P,Capablanca,Carlsen,Tal",""}},
-["2992768118_2944081152"]={{"e2e3",1,"N,Fischer,Karpov,P,Capablanca,Carlsen",""},{"d1c2",1,"N,Karpov,P,Capablanca",""},{"a2a3",1,"A,N,Tal",""}},
+["1718749527_3427247515"]={{"f8b4",7,"A,N,Fischer,Karpov,P,Capablanca,Carlsen,Tal,Kasparov",""}},
+["2992768118_2944081152"]={{"e2e3",1,"N,Fischer,Karpov,P,Capablanca,Carlsen",""},{"d1c2",1,"N,Karpov,P,Capablanca",""},{"a2a3",7,"A,N,Tal,Kasparov",""}},
 ["242691836_2662579752"]={{"e8g8",1,"N,Fischer,Karpov,P,Capablanca,Carlsen",""}},
 ["3191430669_720251601"]={{"f1d3",1,"N,Fischer,Karpov,P,Capablanca,Carlsen",""}},
 ["1624765072_1311901586"]={{"d7d5",1,"N,Fischer,Karpov,P,Capablanca,Carlsen",""}},
@@ -6098,9 +6302,9 @@ local BOOK = {
 ["2960779443_546705028"]={{"d7d6",1,"N,Karpov",""}},
 ["1603166620_3825770498"]={{"f2f3",1,"N,Karpov",""}},
 ["3655137462_2676580787"]={{"b8d7",1,"N,Karpov",""}},
-["3290647750_448829819"]={{"b4c3",1,"A,N,Tal",""}},
-["3027335381_4128848224"]={{"b2c3",1,"A,N,Tal",""}},
-["3681011734_1858485668"]={{"c7c5",1,"A,N,Tal",""}},
+["3290647750_448829819"]={{"b4c3",7,"A,N,Tal,Kasparov",""}},
+["3027335381_4128848224"]={{"b2c3",7,"A,N,Tal,Kasparov",""}},
+["3681011734_1858485668"]={{"c7c5",7,"A,N,Tal,Kasparov",""}},
 ["3039263490_312857089"]={{"e2e3",1,"A,N,Tal",""}},
 ["154292616_594374953"]={{"b8c6",1,"A,N,Tal",""}},
 ["1181171913_1639500086"]={{"f1d3",1,"A,N,Tal",""}},
@@ -6132,18 +6336,18 @@ local BOOK = {
 ["2562684592_3141598468"]={{"d7d6",1,"D",""}},
 ["2001272735_2145276802"]={{"e1g1",1,"D",""}},
 ["2431089428_2403163670"]={{"e8g8",1,"D",""}},
-["3629946841_508937162"]={{"b1c3",5,"A,N,Fischer,Kasparov,Carlsen,D,Karpov,Tal,Petrosian",""},{"g2g3",1,"N,P,Karpov,Petrosian",""}},
-["209054191_2554492971"]={{"f8g7",3,"A,Fischer,Kasparov,N,Tal,Petrosian",""},{"d7d5",2,"A,N,Fischer,Kasparov,Carlsen,D,Karpov",""}},
-["4098917676_2052824470"]={{"e2e4",3,"A,Fischer,Kasparov,N,Tal,Petrosian",""}},
-["2715942436_1518540790"]={{"d7d6",3,"A,Fischer,Kasparov,N,Tal,Petrosian",""}},
-["1310095115_2652748144"]={{"g1f3",1,"A,Fischer,Kasparov,N,Tal",""},{"f2f3",1,"A,Kasparov,N,Petrosian,Tal",""},{"f2f4",1,"A",""}},
-["3637726404_2553878593"]={{"e8g8",1,"A,Fischer,Kasparov,N,Tal",""}},
-["1755135029_744787128"]={{"f1e2",1,"A,Fischer,Kasparov,N,Tal",""}},
-["2716751640_178336094"]={{"e7e5",1,"A,Fischer,Kasparov,N,Tal",""}},
-["1221921740_3694337114"]={{"e1g1",1,"A,Fischer,Kasparov,N,Tal",""}},
-["3961954181_3306302894"]={{"b8c6",1,"A,Fischer,Kasparov,N,Tal",""}},
-["2742259396_2278004145"]={{"d4d5",1,"A,Fischer,Kasparov,N,Tal",""}},
-["4252540444_970342753"]={{"c6e7",1,"A,Fischer,Kasparov,N,Tal",""}},
+["3629946841_508937162"]={{"b1c3",9,"A,N,Fischer,Kasparov,Carlsen,D,Karpov,Tal,Petrosian",""},{"g2g3",1,"N,P,Karpov,Petrosian",""}},
+["209054191_2554492971"]={{"f8g7",8,"A,Fischer,Kasparov,N,Tal,Petrosian,G",""},{"d7d5",9,"A,N,Fischer,Kasparov,Carlsen,D,Karpov",""}},
+["4098917676_2052824470"]={{"e2e4",8,"A,Fischer,Kasparov,N,Tal,Petrosian,G",""}},
+["2715942436_1518540790"]={{"d7d6",8,"A,Fischer,Kasparov,N,Tal,Petrosian,G",""}},
+["1310095115_2652748144"]={{"g1f3",8,"A,Fischer,Kasparov,N,Tal",""},{"f2f3",1,"A,Kasparov,N,Petrosian,Tal",""},{"f2f4",7,"A,G,Tal,Kasparov",""}},
+["3637726404_2553878593"]={{"e8g8",8,"A,Fischer,Kasparov,N,Tal",""}},
+["1755135029_744787128"]={{"f1e2",8,"A,Fischer,Kasparov,N,Tal",""}},
+["2716751640_178336094"]={{"e7e5",8,"A,Fischer,Kasparov,N,Tal",""}},
+["1221921740_3694337114"]={{"e1g1",8,"A,Fischer,Kasparov,N,Tal",""}},
+["3961954181_3306302894"]={{"b8c6",8,"A,Fischer,Kasparov,N,Tal",""}},
+["2742259396_2278004145"]={{"d4d5",8,"A,Fischer,Kasparov,N,Tal",""}},
+["4252540444_970342753"]={{"c6e7",8,"A,Fischer,Kasparov,N,Tal",""}},
 ["3509552105_184867648"]={{"f3e1",1,"A,Fischer,Kasparov,N,Tal",""}},
 ["2849442177_1409725362"]={{"f6d7",1,"A,Fischer,Kasparov,N,Tal",""}},
 ["3956548677_2227883659"]={{"c1e3",1,"A,Fischer,Kasparov",""}},
@@ -6169,22 +6373,22 @@ local BOOK = {
 ["184170416_3448645494"]={{"c7c6",1,"N",""}},
 ["1290021786_4218873201"]={{"h2h3",1,"N",""}},
 ["2226359707_1427272827"]={{"d8b6",1,"N",""}},
-["1532602357_2604741862"]={{"e8g8",1,"A",""}},
-["3944208132_790405151"]={{"g1f3",1,"A",""}},
-["2110975179_691536174"]={{"c7c5",1,"A",""}},
-["328359903_1432088203"]={{"d4d5",1,"A",""}},
+["1532602357_2604741862"]={{"e8g8",7,"A,G,Tal,Kasparov",""}},
+["3944208132_790405151"]={{"g1f3",7,"A,G,Tal,Kasparov",""}},
+["2110975179_691536174"]={{"c7c5",7,"A,G,Tal,Kasparov",""}},
+["328359903_1432088203"]={{"d4d5",7,"A,G,Tal,Kasparov",""}},
 ["1301892871_3947510363"]={{"e7e6",1,"A",""}},
 ["1666382354_3187943258"]={{"f1d3",1,"A",""}},
 ["3183236751_3671591449"]={{"e6d5",1,"A",""}},
 ["1806976197_2260614963"]={{"c4d5",1,"A",""}},
 ["1433122155_1528714632"]={{"b7b5",1,"A",""}},
-["692214869_1003580177"]={{"c4d5",1,"A,Fischer,Kasparov,N,Carlsen",""},{"g1f3",1,"N,Kasparov,D,Karpov",""}},
-["396209659_3866165674"]={{"f6d5",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["3857554377_2215018723"]={{"e2e4",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2958876865_2766015107"]={{"d5c3",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["1154575533_1104935407"]={{"b2c3",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["1606126895_3989913120"]={{"f8g7",1,"A,Fischer,Kasparov,N,Carlsen",""}},
-["2812207596_264821661"]={{"g1f3",1,"A,Fischer,Kasparov,N,Carlsen",""}},
+["692214869_1003580177"]={{"c4d5",9,"A,Fischer,Kasparov,N,Carlsen",""},{"g1f3",1,"N,Kasparov,D,Karpov",""}},
+["396209659_3866165674"]={{"f6d5",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["3857554377_2215018723"]={{"e2e4",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2958876865_2766015107"]={{"d5c3",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["1154575533_1104935407"]={{"b2c3",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["1606126895_3989913120"]={{"f8g7",9,"A,Fischer,Kasparov,N,Carlsen",""}},
+["2812207596_264821661"]={{"g1f3",1,"A,Fischer,Kasparov,N,Carlsen",""},{"f1c4",9,"A,N,Fischer,Kasparov,Carlsen",""}},
 ["828103203_166492844"]={{"c7c5",1,"A,Fischer,Kasparov,N,Carlsen",""}},
 ["1595631927_1972344073"]={{"c1e3",1,"A,Fischer,Kasparov",""},{"a1b1",4,"A,N,Kasparov,Fischer,Carlsen",""}},
 ["3089341225_2744979402"]={{"d8a5",1,"A,Fischer,Kasparov",""}},
@@ -6203,8 +6407,8 @@ local BOOK = {
 ["2190835262_2265430647"]={{"f6d7",1,"N,Kasparov",""}},
 ["3231077370_1472972622"]={{"c4b3",1,"N,Kasparov",""}},
 ["2136657366_4209232486"]={{"d7b6",1,"N,Kasparov",""}},
-["4073746784_1669197022"]={{"d4d5",2,"A,G,Tal,Kasparov,N,Fischer",""}},
-["2900058552_3714856974"]={{"e7e6",1,"A,Tal,Kasparov,N,Fischer",""},{"b7b5",1,"A,G,Tal","Benko Gambit"}},
+["4073746784_1669197022"]={{"d4d5",8,"A,G,Tal,Kasparov,N,Fischer,Carlsen","Benko Gambit Accepted"}},
+["2900058552_3714856974"]={{"e7e6",1,"A,Tal,Kasparov,N,Fischer",""},{"b7b5",8,"A,G,Tal,Kasparov,Carlsen","Benko Gambit"}},
 ["2182141101_2283939087"]={{"b1c3",1,"A,Tal,Kasparov,N,Fischer",""}},
 ["1446619803_238395118"]={{"e6d5",1,"A,Tal,Kasparov,N,Fischer",""}},
 ["2150742225_1381215172"]={{"c4d5",1,"A,Tal,Kasparov,N,Fischer",""}},
@@ -6217,10 +6421,10 @@ local BOOK = {
 ["3891778260_2819021890"]={{"e8g8",1,"A,Tal,Kasparov,N,Fischer",""}},
 ["1471783461_475744443"]={{"e1g1",1,"A,Tal,Kasparov",""}},
 ["4081727084_91912527"]={{"f8e8",1,"A,Tal,Kasparov",""}},
-["2618167085_3768302296"]={{"c4b5",1,"A,G,Tal","Benko Gambit"}},
-["2852313722_3639720284"]={{"a7a6",1,"A,G,Tal","Benko Gambit"}},
-["4191696673_414285663"]={{"b5a6",1,"A,G,Tal","Benko Gambit"}},
-["4086315888_1798725871"]={{"c8a6",1,"A,G,Tal","Benko Gambit"}},
+["2618167085_3768302296"]={{"c4b5",8,"A,G,Tal,Kasparov,Carlsen","Benko Gambit"}},
+["2852313722_3639720284"]={{"a7a6",8,"A,G,Tal,Kasparov,Carlsen","Benko Gambit"}},
+["4191696673_414285663"]={{"b5a6",8,"A,G,Tal,Kasparov,Carlsen","Benko Gambit"}},
+["4086315888_1798725871"]={{"c8a6",8,"A,G,Tal,Kasparov,Carlsen","Benko Gambit"}},
 ["1971121223_4135288733"]={{"b1c3",1,"A,G,Tal","Benko Gambit"}},
 ["2706739825_1886176380"]={{"d7d6",1,"A,G,Tal","Benko Gambit"}},
 ["1319246686_3035785978"]={{"e2e4",1,"A,G,Tal","Benko Gambit"}},
@@ -6241,16 +6445,16 @@ local BOOK = {
 ["2366317732_3664108811"]={{"e8g8",1,"N",""}},
 ["1027953749_1849182706"]={{"e1g1",1,"N",""}},
 ["2578890780_1998157830"]={{"c7c6",1,"N",""}},
-["2206587602_590303517"]={{"g2g3",2,"A,D,Fischer,N,Carlsen,P,Petrosian",""}},
-["2692940012_3544380611"]={{"g8f6",2,"A,D,Fischer,N,Carlsen,P,Petrosian",""}},
-["1423678724_3357202841"]={{"f1g2",2,"A,D,Fischer,N,Carlsen,P,Petrosian",""}},
-["4175008197_2529935893"]={{"g7g6",1,"A,Fischer,N,Carlsen",""},{"e7e6",1,"D,P,Petrosian",""}},
-["3155543144_2541748900"]={{"g1f3",1,"A,Fischer,N,Carlsen",""}},
-["718340007_2443486101"]={{"f8g7",1,"A,Fischer,N,Carlsen",""}},
-["3539309412_1941784104"]={{"e1g1",1,"A,Fischer,N,Carlsen",""}},
-["895096815_2203995068"]={{"e8g8",1,"A,Fischer,N,Carlsen",""}},
-["3326638044_3737248549"]={{"c2c4",1,"A,Fischer,N,Carlsen",""}},
-["3458372283_314715297"]={{"d7d6",1,"A,Fischer,N,Carlsen",""}},
+["2206587602_590303517"]={{"g2g3",7,"A,D,Fischer,N,Carlsen,P,Petrosian,Tal",""}},
+["2692940012_3544380611"]={{"g8f6",7,"A,D,Fischer,N,Carlsen,P,Petrosian,Tal",""}},
+["1423678724_3357202841"]={{"f1g2",7,"A,D,Fischer,N,Carlsen,P,Petrosian,Tal",""}},
+["4175008197_2529935893"]={{"g7g6",7,"A,Fischer,N,Carlsen,Tal",""},{"e7e6",1,"D,P,Petrosian",""}},
+["3155543144_2541748900"]={{"g1f3",7,"A,Fischer,N,Carlsen,Tal",""}},
+["718340007_2443486101"]={{"f8g7",7,"A,Fischer,N,Carlsen,Tal",""}},
+["3539309412_1941784104"]={{"e1g1",7,"A,Fischer,N,Carlsen,Tal",""}},
+["895096815_2203995068"]={{"e8g8",7,"A,Fischer,N,Carlsen,Tal",""}},
+["3326638044_3737248549"]={{"c2c4",7,"A,Fischer,N,Carlsen,Tal",""}},
+["3458372283_314715297"]={{"d7d6",7,"A,Fischer,N,Carlsen,Tal",""}},
 ["567614356_3596386855"]={{"b1c3",1,"A,Fischer,N,Carlsen",""}},
 ["4126959010_1347107270"]={{"d8e8",1,"A,Fischer,N,Carlsen",""}},
 ["3591513296_3280330516"]={{"g1f3",1,"D,P,Petrosian",""}},
@@ -6263,12 +6467,12 @@ local BOOK = {
 ["3301746268_1357301183"]={{"c7c6",1,"D,P,Petrosian",""}},
 ["2194848374_1713244088"]={{"d1c2",1,"D",""}},
 ["834028348_3286648148"]={{"d8e8",1,"D",""}},
-["2360198844_3140603041"]={{"g8f6",1,"P,Carlsen",""}},
-["2029345620_2691293691"]={{"e2e3",1,"P,Carlsen",""}},
-["3303043550_2443264723"]={{"c7c5",1,"P,Carlsen",""}},
-["2862662346_3988958582"]={{"c2c3",1,"P,Carlsen",""}},
-["834971824_1049469433"]={{"b8c6",1,"P,Carlsen",""}},
-["2123479537_2086148582"]={{"b1d2",1,"P,Carlsen",""}},
+["2360198844_3140603041"]={{"g8f6",8,"P,Carlsen,N,D,Karpov",""}},
+["2029345620_2691293691"]={{"e2e3",8,"P,Carlsen,N,D,Karpov",""}},
+["3303043550_2443264723"]={{"c7c5",8,"P,Carlsen,N,D,Karpov",""}},
+["2862662346_3988958582"]={{"c2c3",8,"P,Carlsen,N,D,Karpov",""}},
+["834971824_1049469433"]={{"b8c6",8,"P,Carlsen,N,D,Karpov",""}},
+["2123479537_2086148582"]={{"b1d2",1,"P,Carlsen",""},{"g1f3",8,"P,N,D,Carlsen,Karpov",""}},
 ["2779623229_420144152"]={{"e7e6",1,"P,Carlsen",""}},
 ["2338724392_1279588633"]={{"g1f3",1,"P,Carlsen",""}},
 ["497230311_1247828008"]={{"f8d6",2,"P,Carlsen",""}},
@@ -6283,7 +6487,7 @@ local BOOK = {
 ["976791583_3360731074"]={{"b8c6",1,"P",""}},
 ["1970125150_2323978205"]={{"g1f3",1,"P",""}},
 ["3819471505_2359408364"]={{"d7d5",1,"P",""}},
-["3332323115_791848406"]={{"b1d2",1,"P",""}},
+["3332323115_791848406"]={{"b1d2",8,"P,N,D,Carlsen,Karpov",""}},
 ["3549152206_3585642711"]={{"f6e4",1,"A,Morphy,N,Carlsen",""}},
 ["3812999454_933476621"]={{"g5f4",1,"A,Morphy,N,Carlsen",""}},
 ["4056821427_3071460191"]={{"d7d5",1,"A,Morphy,N,Carlsen",""}},
@@ -6321,8 +6525,8 @@ local BOOK = {
 ["571248627_3450107722"]={{"e8g8",1,"N",""}},
 ["2453864194_2046419891"]={{"f1d3",1,"N",""}},
 ["1286362015_489017072"]={{"b7b6",1,"N",""}},
-["2445046135_3988867454"]={{"g8f6",1,"A,N,Carlsen",""}},
-["1709501599_4137247780"]={{"c1g5",1,"A",""},{"c1f4",4,"A,N,Carlsen",""}},
+["2445046135_3988867454"]={{"g8f6",8,"A,N,Carlsen,Tal",""}},
+["1709501599_4137247780"]={{"c1g5",1,"A",""},{"c1f4",8,"A,N,Carlsen,Tal",""}},
 ["580192322_4030478348"]={{"b8d7",1,"A",""}},
 ["2185108901_1893282144"]={{"f2f3",1,"A",""}},
 ["74220687_190378193"]={{"c7c6",1,"A",""}},
@@ -6332,9 +6536,9 @@ local BOOK = {
 ["4099436182_3369113651"]={{"h7h6",1,"A",""}},
 ["2968987261_3542949953"]={{"g5h4",1,"A",""}},
 ["2518505117_2769549242"]={{"g7g5",1,"A",""}},
-["1974181536_3381407359"]={{"d4e5",1,"A,G,Tal","Budapest Gambit"}},
-["2918822772_3916999007"]={{"f6g4",1,"A,G,Tal","Budapest Gambit"}},
-["848421164_3627591862"]={{"c1f4",1,"A,G,Tal","Budapest Gambit"}},
+["1974181536_3381407359"]={{"d4e5",7,"A,G,Tal,Kasparov","Budapest Gambit"}},
+["2918822772_3916999007"]={{"f6g4",7,"A,G,Tal,Kasparov","Budapest Gambit"}},
+["848421164_3627591862"]={{"c1f4",1,"A,G,Tal","Budapest Gambit"},{"g1f3",7,"A,G,Tal,Kasparov","Budapest Gambit"}},
 ["4222167249_148870792"]={{"b8c6",1,"A,G,Tal","Budapest Gambit"}},
 ["3036428688_1242181271"]={{"g1f3",1,"A,G,Tal","Budapest Gambit"}},
 ["574161503_1278119846"]={{"f8b4",1,"A,G,Tal","Budapest Gambit"}},
@@ -6342,16 +6546,16 @@ local BOOK = {
 ["756357554_1245760195"]={{"d8e7",1,"A,G","Budapest Gambit"}},
 ["1069108995_3715998159"]={{"e2e3",1,"A,G","Budapest Gambit"}},
 ["2209113481_3971285735"]={{"g4e5",1,"A,G","Budapest Gambit"}},
-["1964044885_1480952"]={{"e7e5",2,"P,N,Carlsen,Karpov",""},{"c7c5",1,"N,Karpov,D,P,Petrosian",""}},
-["2620108417_3599021564"]={{"b1c3",2,"P,N,Carlsen,Karpov",""}},
-["1208144055_1351814685"]={{"g8f6",1,"N,Carlsen,P,Karpov",""},{"b8c6",1,"P",""}},
-["3160034655_1271604039"]={{"g1f3",1,"N,Carlsen,P,Karpov",""}},
-["715093648_1307542134"]={{"b8c6",1,"N,Carlsen,P,Karpov",""}},
-["1707763665_255474281"]={{"g2g3",1,"N,Carlsen,P,Karpov",""}},
-["1187823087_4283932599"]={{"d7d5",1,"N,Carlsen",""},{"f8b4",4,"N,P,Carlsen,Karpov",""}},
-["1677396053_1556384909"]={{"c4d5",1,"N,Carlsen",""}},
-["1562704379_2170873398"]={{"f6d5",1,"N,Carlsen",""}},
-["2941571017_3809699711"]={{"f1g2",1,"N,Carlsen",""}},
+["1964044885_1480952"]={{"e7e5",8,"P,N,Carlsen,Karpov,Kasparov",""},{"c7c5",1,"N,Karpov,D,P,Petrosian",""}},
+["2620108417_3599021564"]={{"b1c3",8,"P,N,Carlsen,Karpov,Kasparov",""}},
+["1208144055_1351814685"]={{"g8f6",8,"N,Carlsen,P,Karpov,Kasparov",""},{"b8c6",7,"P,N,Karpov,Carlsen",""}},
+["3160034655_1271604039"]={{"g1f3",8,"N,Carlsen,P,Karpov,Kasparov",""}},
+["715093648_1307542134"]={{"b8c6",8,"N,Carlsen,P,Karpov,Kasparov",""}},
+["1707763665_255474281"]={{"g2g3",8,"N,Carlsen,P,Karpov,Kasparov",""}},
+["1187823087_4283932599"]={{"d7d5",8,"N,Carlsen,P,Karpov,Kasparov",""},{"f8b4",4,"N,P,Carlsen,Karpov",""}},
+["1677396053_1556384909"]={{"c4d5",8,"N,Carlsen,P,Karpov,Kasparov",""}},
+["1562704379_2170873398"]={{"f6d5",8,"N,Carlsen,P,Karpov,Kasparov",""}},
+["2941571017_3809699711"]={{"f1g2",8,"N,Carlsen,P,Karpov,Kasparov",""}},
 ["56017672_3183639795"]={{"d5b6",1,"N,Carlsen",""}},
 ["3822994154_1541534283"]={{"e1g1",1,"N,Carlsen",""}},
 ["74565217_2869100511"]={{"f8e7",1,"N,Carlsen",""}},
@@ -6377,20 +6581,20 @@ local BOOK = {
 ["3578013690_1725082567"]={{"d7d6",1,"N,Karpov",""}},
 ["984854229_2722891073"]={{"c1g5",1,"N,Karpov",""}},
 ["2109884936_2766756201"]={{"c8e6",1,"N,Karpov",""}},
-["123191798_306624002"]={{"g2g3",1,"P",""}},
-["609295304_3794473948"]={{"g7g6",1,"P",""}},
-["1620921957_3814773613"]={{"f1g2",1,"P",""}},
-["3432989348_3182545121"]={{"f8g7",1,"P",""}},
-["884616807_1604857180"]={{"d2d3",1,"P",""}},
+["123191798_306624002"]={{"g2g3",7,"P,N,Karpov,Carlsen",""}},
+["609295304_3794473948"]={{"g7g6",7,"P,N,Karpov,Carlsen",""}},
+["1620921957_3814773613"]={{"f1g2",7,"P,N,Karpov,Carlsen",""}},
+["3432989348_3182545121"]={{"f8g7",7,"P,N,Karpov,Carlsen",""}},
+["884616807_1604857180"]={{"d2d3",1,"P",""},{"e2e4",7,"N,P,Karpov,Carlsen",""}},
 ["1274245267_2579582467"]={{"d7d6",1,"P",""}},
 ["2751789500_1566564485"]={{"e2e4",1,"P",""}},
 ["4055204532_2106026725"]={{"g8e7",1,"P",""}},
 ["2219256779_1190203860"]={{"g1e2",1,"P",""}},
 ["1202084005_451240316"]={{"e8g8",1,"P",""}},
 ["4159187028_2931357061"]={{"e1g1",1,"P",""}},
-["3955174653_3392271949"]={{"d7d5",2,"P,N,Fischer,Carlsen,Capablanca",""}},
-["3465058631_1772283255"]={{"c2c4",1,"N,Carlsen",""},{"g2g3",1,"P,Fischer,Capablanca,N,Carlsen",""}},
-["3336731680_2778802931"]={{"e7e6",1,"N,Carlsen",""}},
+["3955174653_3392271949"]={{"d7d5",7,"P,N,Fischer,Carlsen,Capablanca,A,G,Tal","Reti Gambit"}},
+["3465058631_1772283255"]={{"c2c4",7,"N,Carlsen,A,G,Tal","Reti Gambit"},{"g2g3",1,"P,Fischer,Capablanca,N,Carlsen",""}},
+["3336731680_2778802931"]={{"e7e6",1,"N,Carlsen",""},{"d5c4",7,"A,N,G,Carlsen,Tal","Reti Gambit"}},
 ["3895052597_4042209266"]={{"g2g3",1,"N,Carlsen",""}},
 ["3408859915_8557100"]={{"g8f6",1,"N,Carlsen",""}},
 ["1064799971_467320694"]={{"f1g2",1,"N,Carlsen",""}},
@@ -6411,7 +6615,7 @@ local BOOK = {
 ["1232227621_436946062"]={{"b1d2",1,"P,Fischer,Capablanca",""}},
 ["2454608873_2136586608"]={{"e7e5",1,"P,Fischer,Capablanca",""}},
 ["2071267133_2848691316"]={{"e2e4",1,"P,Fischer,Capablanca",""}},
-["1748355020_3377060586"]={{"d7d5",1,"A",""}},
+["1748355020_3377060586"]={{"d7d5",1,"A",""},{"e7e5",5,"A,G,Alien,Tal","Bird's Opening: From's Gambit"}},
 ["1292006006_1792723408"]={{"g1f3",1,"A",""}},
 ["3687270841_1828612321"]={{"g8f6",1,"A",""}},
 ["799003729_2007385531"]={{"e2e3",1,"A",""}},
@@ -6422,11 +6626,11 @@ local BOOK = {
 ["29304851_1931113453"]={{"e8g8",1,"A",""}},
 ["4071442464_780524404"]={{"d2d3",1,"A",""}},
 ["2380535508_3907827755"]={{"c7c5",1,"A",""}},
-["144136935_2595400514"]={{"e7e5",1,"N,A,Fischer,Carlsen",""}},
-["3786147379_1277199942"]={{"c1b2",1,"N,A,Fischer,Carlsen",""}},
-["976259642_1166815137"]={{"b8c6",1,"N,A,Fischer,Carlsen",""}},
-["1969593211_123312062"]={{"e2e3",1,"N,A,Fischer,Carlsen",""}},
-["3379606001_915485846"]={{"d7d5",1,"N,A,Fischer,Carlsen",""}},
+["144136935_2595400514"]={{"e7e5",6,"N,A,Fischer,Carlsen",""}},
+["3786147379_1277199942"]={{"c1b2",6,"N,A,Fischer,Carlsen",""}},
+["976259642_1166815137"]={{"b8c6",6,"N,A,Fischer,Carlsen",""}},
+["1969593211_123312062"]={{"e2e3",6,"N,A,Fischer,Carlsen",""}},
+["3379606001_915485846"]={{"d7d5",1,"N,A,Fischer,Carlsen",""},{"g8f6",6,"N,A,Fischer,Carlsen",""}},
 ["3964077131_2499946412"]={{"f1b5",1,"N,A,Fischer,Carlsen",""}},
 ["2645593138_182963977"]={{"f8d6",1,"N,A,Fischer,Carlsen",""}},
 ["4099988748_400848748"]={{"f2f4",1,"N,A,Fischer,Carlsen",""}},
@@ -6469,8 +6673,8 @@ local BOOK = {
 ["2815103327_2045961807"]={{"e5c6",4,"A,G,Tal",""}},
 ["1764539702_801786899"]={{"d8d5",4,"A,G,Tal",""}},
 ["2507824728_144118016"]={{"e5d4",4,"N,A,Carlsen,Kasparov",""}},
-["2649835553_710113595"]={{"c3d4",4,"N,A,Carlsen,Kasparov",""}},
-["693361504_365018527"]={{"c5b4",4,"N,A,Carlsen,Kasparov",""}},
+["2649835553_710113595"]={{"c3d4",8,"N,A,Carlsen,Kasparov,G,Morphy,Tal","Scotch Gambit: Mainline"}},
+["693361504_365018527"]={{"c5b4",8,"N,A,Carlsen,Kasparov,G,Morphy,Tal","Scotch Gambit: Mainline"}},
 ["3278523164_3409464600"]={{"c1d2",4,"N,A,Carlsen,Kasparov",""}},
 ["2870314464_1855491764"]={{"b4d2",4,"N,A,Carlsen,Kasparov",""}},
 ["3057960874_4169371314"]={{"b1d2",4,"N,A,Carlsen,Kasparov",""}},
@@ -6483,10 +6687,10 @@ local BOOK = {
 ["1184506037_1394392979"]={{"b1d2",4,"N,P,Carlsen,Karpov",""}},
 ["864943867_101302930"]={{"c3d4",4,"A,G,Morphy,Tal",""}},
 ["2268032442_966460982"]={{"d7d5",4,"A,G,Morphy,Tal",""}},
-["3887577837_229130648"]={{"g5f7",4,"A,G,Tal,Alien",""}},
-["105586833_696190493"]={{"c5f2",4,"A,G,Tal,Alien",""}},
-["2323775814_2684233331"]={{"e1f2",4,"A,G,Tal,Alien",""}},
-["1951493075_2085605254"]={{"f6e4",4,"A,G,Tal,Alien",""}},
+["3887577837_229130648"]={{"g5f7",7,"A,G,Tal,Alien","Italian: Traxler Counterattack"}},
+["105586833_696190493"]={{"c5f2",7,"A,G,Tal,Alien","Italian: Traxler Counterattack"}},
+["2323775814_2684233331"]={{"e1f2",7,"A,G,Tal,Alien","Italian: Traxler Counterattack"}},
+["1951493075_2085605254"]={{"f6e4",7,"A,G,Tal,Alien","Italian: Traxler Counterattack"}},
 ["3810089190_3367657572"]={{"f2g1",4,"A,G,Tal,Alien",""}},
 ["1138201028_2349231955"]={{"d8h4",4,"A,G,Tal,Alien",""}},
 ["3199548160_594791082"]={{"f6e4",4,"N,D,Karpov,Carlsen",""}},
@@ -6498,13 +6702,13 @@ local BOOK = {
 ["927950206_2818169166"]={{"c8d7",4,"N,D,Karpov,Carlsen",""}},
 ["594339323_1168676946"]={{"e1g1",4,"N,D,Karpov,Carlsen",""}},
 ["3301138800_3041629638"]={{"d8h4",4,"N,D,Karpov,Carlsen",""}},
-["1161179662_3984704789"]={{"e5c6",4,"A,G,Alien,Tal",""}},
-["2345770599_3149492041"]={{"d7c6",4,"A,G,Alien,Tal",""}},
-["2985159157_2528820252"]={{"d2d3",4,"A,G,Alien,Tal",""}},
-["3466901249_1356062531"]={{"f8c5",4,"A,G,Alien,Tal",""}},
+["1161179662_3984704789"]={{"e5c6",7,"A,G,Alien,Tal","Petrov: Stafford Gambit"}},
+["2345770599_3149492041"]={{"d7c6",7,"A,G,Alien,Tal","Petrov: Stafford Gambit"}},
+["2985159157_2528820252"]={{"d2d3",7,"A,G,Alien,Tal","Petrov: Stafford Gambit"}},
+["3466901249_1356062531"]={{"f8c5",7,"A,G,Alien,Tal","Petrov: Stafford Gambit"}},
 ["1817176273_3152383771"]={{"f1e2",4,"A,G,Alien,Tal",""}},
 ["2772206588_2636133117"]={{"h7h5",4,"A,G,Alien,Tal",""}},
-["1053106507_3345845149"]={{"d2d4",4,"A,G,Tal,Morphy",""}},
+["1053106507_3345845149"]={{"d2d4",8,"A,G,Tal,Morphy","Vienna Gambit"}},
 ["589139074_3275570500"]={{"c5b4",4,"A,G,Tal,Morphy",""}},
 ["2029848087_3754871560"]={{"d7d6",4,"A,G,Tal,Morphy",""}},
 ["2534051640_458253710"]={{"e5d3",4,"A,G,Tal,Morphy",""}},
@@ -6516,16 +6720,16 @@ local BOOK = {
 ["354327180_262163659"]={{"f8b4",4,"A,G,Morphy",""}},
 ["3238959021_1822225488"]={{"e1g1",4,"A,G,Morphy",""}},
 ["648090406_2625632708"]={{"e8g8",4,"A,G,Morphy",""}},
-["2002578930_3065628899"]={{"d2d4",4,"N,A",""}},
-["1787052091_3001646650"]={{"f6e4",4,"N,A",""}},
-["4258034446_102552024"]={{"d4d5",4,"N,A",""}},
+["2002578930_3065628899"]={{"d2d4",6,"N,A,Carlsen",""}},
+["1787052091_3001646650"]={{"f6e4",6,"N,A,Carlsen",""}},
+["4258034446_102552024"]={{"d4d5",6,"N,A,Carlsen",""}},
 ["2747753430_3087861000"]={{"c6e7",4,"N,A",""}},
 ["2408611363_2329911081"]={{"f3e5",4,"N,A",""}},
 ["647941029_44605008"]={{"e7g6",4,"N,A",""}},
-["2434747448_1805025012"]={{"c6e5",4,"A,G,Alien,Tal",""}},
-["1472493216_4212350760"]={{"d2d4",4,"A,G,Alien,Tal",""}},
-["1243405161_4282640881"]={{"e5g6",4,"A,G,Alien,Tal",""}},
-["3173157010_1780969418"]={{"e4e5",4,"A,G,Alien,Tal",""}},
+["2434747448_1805025012"]={{"c6e5",6,"A,G,Alien,Tal","Four Knights: Halloween Gambit"}},
+["1472493216_4212350760"]={{"d2d4",6,"A,G,Alien,Tal","Four Knights: Halloween Gambit"}},
+["1243405161_4282640881"]={{"e5g6",6,"A,G,Alien,Tal","Four Knights: Halloween Gambit"}},
+["3173157010_1780969418"]={{"e4e5",6,"A,G,Alien,Tal","Four Knights: Halloween Gambit"}},
 ["3197295539_1501421921"]={{"f6g8",4,"A,G,Alien,Tal",""}},
 ["3050101589_4201376966"]={{"g5h4",4,"A,N,Kasparov,Fischer,Tal",""}},
 ["2468785077_2354395965"]={{"g7g5",4,"A,N,Kasparov,Fischer,Tal",""}},
@@ -6539,9 +6743,9 @@ local BOOK = {
 ["66874732_1147462340"]={{"f8e7",4,"A,N,Carlsen,Kasparov",""}},
 ["1781407356_2514000652"]={{"g5f6",4,"A,N,Carlsen,Kasparov",""}},
 ["2319444481_2558641790"]={{"e7f6",4,"A,N,Carlsen,Kasparov",""}},
-["2627295648_1108167862"]={{"d4b5",4,"A,N,Kasparov",""}},
-["1509700944_899483035"]={{"d7d6",4,"A,N,Kasparov",""}},
-["3054222463_4043549469"]={{"c2c4",4,"A,N,Kasparov",""}},
+["2627295648_1108167862"]={{"d4b5",7,"A,N,Kasparov",""}},
+["1509700944_899483035"]={{"d7d6",7,"A,N,Kasparov",""}},
+["3054222463_4043549469"]={{"c2c4",7,"A,N,Kasparov",""}},
 ["3194050840_1023435929"]={{"f8e7",4,"A,N,Kasparov",""}},
 ["3618843144_3971751249"]={{"b1c3",4,"A,N,Kasparov",""}},
 ["60445758_1789634224"]={{"a7a6",4,"A,N,Kasparov",""}},
@@ -6556,8 +6760,8 @@ local BOOK = {
 ["1072804962_650373980"]={{"c6d4",4,"N,P,Karpov,Carlsen",""}},
 ["601348270_3230461231"]={{"d1d4",4,"N,P,Karpov,Carlsen",""}},
 ["3320701044_1166593061"]={{"f8g7",4,"N,P,Karpov,Carlsen",""}},
-["1263461770_1744969941"]={{"d5b6",4,"N,P,Carlsen,Karpov",""}},
-["2881905768_2384572013"]={{"c4b3",4,"N,P,Carlsen,Karpov",""}},
+["1263461770_1744969941"]={{"d5b6",8,"N,P,Carlsen,Karpov",""}},
+["2881905768_2384572013"]={{"c4b3",8,"N,P,Carlsen,Karpov",""}},
 ["4178782290_524152222"]={{"g8f6",4,"N,D,Carlsen,Karpov",""}},
 ["223065530_73777348"]={{"b1c3",4,"N,D,Carlsen,Karpov",""}},
 ["3647130508_2188540709"]={{"b8c6",4,"N,D,Carlsen,Karpov",""}},
@@ -6584,11 +6788,11 @@ local BOOK = {
 ["2167377172_1630248722"]={{"d4c5",4,"N,P,Karpov,Carlsen",""}},
 ["3962295465_1097417014"]={{"d6c5",4,"N,P,Karpov,Carlsen",""}},
 ["558885754_1480091690"]={{"e1g1",4,"N,P,Karpov,Carlsen",""}},
-["2963724004_624302329"]={{"c5d4",4,"A,G,Tal",""}},
-["2937251597_2375344244"]={{"c3d4",4,"A,G,Tal",""}},
-["464548940_2986747088"]={{"c8d7",4,"A,G,Tal",""}},
-["2059707571_604291290"]={{"e1g1",4,"A,G,Tal",""}},
-["2641043512_3571961166"]={{"c6d4",4,"A,G,Tal","Milner-Barry Gambit"}},
+["2963724004_624302329"]={{"c5d4",7,"A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["2937251597_2375344244"]={{"c3d4",7,"A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["464548940_2986747088"]={{"c8d7",7,"A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["2059707571_604291290"]={{"e1g1",7,"A,G,Tal,Morphy","French: Advance Milner-Barry Gambit"}},
+["2641043512_3571961166"]={{"c6d4",7,"A,G,Tal,Morphy","Milner-Barry Gambit"}},
 ["3978363388_1858210067"]={{"f3d4",4,"A,G,Tal",""}},
 ["2232654362_1011124082"]={{"b6d4",4,"A,G,Tal",""}},
 ["20451727_1647833451"]={{"g8f6",4,"D,P,Karpov,Carlsen",""}},
@@ -6599,7 +6803,7 @@ local BOOK = {
 ["1195520746_586235589"]={{"c5d4",4,"N,Carlsen,Karpov",""}},
 ["1492517635_2320746056"]={{"f3d4",4,"N,Carlsen,Karpov",""}},
 ["2955112439_1717682745"]={{"g8e7",4,"N,Carlsen,Karpov",""}},
-["400694286_3625791967"]={{"h7h5",4,"A,Tal",""}},
+["400694286_3625791967"]={{"h7h5",4,"A,Tal",""},{"h7h6",8,"A,N,Tal,Kasparov,Carlsen",""}},
 ["2268130376_3448603540"]={{"c2c4",4,"A,Tal",""}},
 ["2405042479_26102800"]={{"e7e6",4,"A,Tal",""}},
 ["2710682682_1421889809"]={{"b1c3",4,"A,Tal",""}},
@@ -6640,10 +6844,10 @@ local BOOK = {
 ["4162946464_3660176554"]={{"d8f6",4,"N,P,Kasparov,Carlsen,Karpov",""}},
 ["3256182764_3019031448"]={{"f3f6",4,"N,P,Kasparov,Carlsen,Karpov",""}},
 ["1612170695_2369936272"]={{"g7f6",4,"N,P,Kasparov,Carlsen,Karpov",""}},
-["4126237948_4106191147"]={{"g8f6",4,"N,A,Carlsen,Kasparov",""}},
-["27916564_4024937585"]={{"b1c3",4,"N,A,Carlsen,Kasparov",""}},
-["3581970210_1777342352"]={{"f8b4",4,"N,A,Carlsen,Kasparov",""},{"d5c4",4,"A,N,Kasparov",""}},
-["26249731_181186315"]={{"c4d5",4,"N,A,Carlsen,Kasparov",""}},
+["4126237948_4106191147"]={{"g8f6",8,"N,A,Carlsen,Kasparov",""}},
+["27916564_4024937585"]={{"b1c3",8,"N,A,Carlsen,Kasparov",""}},
+["3581970210_1777342352"]={{"f8b4",8,"N,A,Carlsen,Kasparov",""},{"d5c4",4,"A,N,Kasparov",""}},
+["26249731_181186315"]={{"c4d5",4,"N,A,Carlsen,Kasparov",""},{"c1g5",8,"N,A,Carlsen,Kasparov",""}},
 ["1062173613_3614229936"]={{"e6d5",4,"N,A,Carlsen,Kasparov",""}},
 ["3913771495_2332749978"]={{"c1g5",4,"N,A,Carlsen,Kasparov",""}},
 ["2922810682_2377100466"]={{"h7h6",4,"N,A,Carlsen,Kasparov",""}},
@@ -6663,10 +6867,10 @@ local BOOK = {
 ["3601122031_2446964723"]={{"f2f3",4,"D,P,N,Petrosian,Carlsen,Karpov",""}},
 ["1358322629_3931665986"]={{"f8b4",4,"D,P,N,Petrosian,Carlsen,Karpov",""}},
 ["2229688036_2305085145"]={{"e2e4",4,"D,P,N,Petrosian,Carlsen,Karpov",""}},
-["310419471_3601410735"]={{"g1f3",4,"N,P,Karpov,Carlsen,Petrosian",""}},
-["2219154368_3498937246"]={{"f8e7",4,"N,P,Karpov,Carlsen,Petrosian",""}},
-["3986155728_20050518"]={{"e1g1",4,"N,P,Karpov,Carlsen,Petrosian",""}},
-["171469915_4057137090"]={{"e8g8",4,"N,P,Karpov,Carlsen,Petrosian",""}},
+["310419471_3601410735"]={{"g1f3",9,"N,P,Karpov,Carlsen,Petrosian,Capablanca",""}},
+["2219154368_3498937246"]={{"f8e7",9,"N,P,Karpov,Carlsen,Petrosian,Capablanca",""}},
+["3986155728_20050518"]={{"e1g1",9,"N,P,Karpov,Carlsen,Petrosian,Capablanca",""}},
+["171469915_4057137090"]={{"e8g8",9,"N,P,Karpov,Carlsen,Petrosian,Capablanca",""}},
 ["327085971_521269877"]={{"d3c4",4,"N,P,Karpov,Capablanca,Carlsen",""}},
 ["17830957_1898121479"]={{"e8g8",4,"A,N,Kasparov,Fischer,Carlsen",""}},
 ["3618536087_124668873"]={{"f1e2",4,"A,N,Kasparov,Fischer,Carlsen",""}},
@@ -6685,27 +6889,27 @@ local BOOK = {
 ["1748510479_4159167747"]={{"c7c5",4,"D,P,N,Carlsen,Karpov",""}},
 ["108565531_2340696742"]={{"c2c3",4,"D,P,N,Carlsen,Karpov",""}},
 ["2635923041_1489714729"]={{"b8c6",4,"D,P,N,Carlsen,Karpov",""}},
-["2900108642_645814810"]={{"c7c5",4,"A,N,Carlsen",""}},
-["3265042038_1511896511"]={{"e2e3",4,"A,N,Carlsen",""}},
-["2122956028_1809127063"]={{"a7a6",4,"A,N,Carlsen",""}},
+["2900108642_645814810"]={{"c7c5",8,"A,N,Carlsen,Tal",""}},
+["3265042038_1511896511"]={{"e2e3",8,"A,N,Carlsen,Tal",""}},
+["2122956028_1809127063"]={{"a7a6",8,"A,N,Carlsen,Tal",""}},
 ["760435111_2878722196"]={{"d4c5",4,"A,N,Carlsen",""}},
 ["1079445530_2346127024"]={{"b8c6",4,"A,N,Carlsen",""}},
 ["251795803_3372398255"]={{"g1f3",4,"A,N,Carlsen",""}},
 ["2579964564_3475380126"]={{"e7e6",4,"A,N,Carlsen",""}},
-["2308564527_517459105"]={{"d4e5",12,"A,G,Alien",""}},
-["1372310523_1042500481"]={{"b8c6",12,"A,G,Alien",""}},
-["513727162_2096559006"]={{"g1f3",4,"A,G,Alien",""}},
-["2287722869_2060604079"]={{"d8e7",4,"A,G,Alien",""}},
-["2599925700_3991878051"]={{"c1f4",4,"A,G,Alien",""}},
-["1406107193_1023936413"]={{"e7b4",4,"A,G,Alien",""}},
+["2308564527_517459105"]={{"d4e5",12,"A,G,Alien,Tal","Englund Gambit: Mainline"}},
+["1372310523_1042500481"]={{"b8c6",12,"A,G,Alien,Tal","Englund Gambit: Mainline"}},
+["513727162_2096559006"]={{"g1f3",6,"A,G,Alien,Tal","Englund Gambit: Mainline"}},
+["2287722869_2060604079"]={{"d8e7",6,"A,G,Alien,Tal","Englund Gambit: Mainline"}},
+["2599925700_3991878051"]={{"c1f4",6,"A,G,Alien,Tal","Englund Gambit: Mainline"}},
+["1406107193_1023936413"]={{"e7b4",6,"A,G,Alien,Tal","Englund Gambit: Mainline"}},
 ["704981565_1729855004"]={{"f4d2",4,"A,G,Alien",""}},
 ["394325937_1152359370"]={{"b4b2",4,"A,G,Alien",""}},
-["270824521_1259239679"]={{"d5e4",12,"A,G,Tal",""}},
-["129641097_529421436"]={{"b1c3",4,"A,G,Tal","Blackmar-Diemer Gambit"}},
-["3549648063_2577002397"]={{"g8f6",4,"A,G,Tal",""}},
-["667666775_2193736391"]={{"f2f3",4,"A,G,Tal",""}},
-["2711179389_4181721974"]={{"e4f3",4,"A,G,Tal",""}},
-["1597546177_3505622673"]={{"g1f3",4,"A,G,Tal",""}},
+["270824521_1259239679"]={{"d5e4",12,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
+["129641097_529421436"]={{"b1c3",7,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
+["3549648063_2577002397"]={{"g8f6",7,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
+["667666775_2193736391"]={{"f2f3",7,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
+["2711179389_4181721974"]={{"e4f3",7,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
+["1597546177_3505622673"]={{"g1f3",7,"A,G,Tal,Morphy,Alien","Blackmar-Diemer Gambit"}},
 ["1692371372_681715833"]={{"c8f5",4,"A,G,Tal",""}},
 ["2463936718_2624268076"]={{"f1g2",4,"N,P,Carlsen,Karpov",""}},
 ["1054784527_3266985120"]={{"e8g8",4,"N,P,Carlsen,Karpov",""}},
@@ -6723,12 +6927,74 @@ local BOOK = {
 ["2570694169_866243812"]={{"b1d2",4,"N,P,Fischer,Carlsen",""}},
 ["1107671253_1458776346"]={{"c7c5",4,"N,P,Fischer,Carlsen",""}},
 ["742722497_714131135"]={{"e2e4",4,"N,P,Fischer,Carlsen",""}},
+["3725939394_4259853412"]={{"c5b4",6,"A,G,Tal,Alien","Sicilian: Wing Gambit"}},
+["3770407000_3986826624"]={{"a2a3",6,"A,G,Tal,Alien","Sicilian: Wing Gambit"}},
+["2533003496_1478074875"]={{"d7d5",6,"A,G,Tal,Alien","Sicilian: Wing Gambit"}},
+["3016566098_4220170945"]={{"e4d5",6,"A,G,Tal,Alien","Sicilian: Wing Gambit"}},
+["2932747585_128001714"]={{"d8d5",6,"A,G,Tal,Alien","Sicilian: Wing Gambit"}},
+["2672482037_1997968351"]={{"f1c4",8,"A,G,Tal,Morphy,Alien","Sicilian: Smith-Morra Gambit"}},
+["3261044550_643738813"]={{"a7a6",8,"A,G,Tal,Morphy,Alien","Sicilian: Smith-Morra Gambit"}},
+["2441443869_3860753086"]={{"e1g1",8,"A,G,Tal,Morphy,Alien","Sicilian: Smith-Morra Gambit"}},
+["1982529174_385705770"]={{"d7d6",8,"A,G,Tal,Morphy,Alien","Sicilian: Smith-Morra Gambit"}},
+["1301261567_3121745431"]={{"f8g7",8,"N,D,Carlsen,Karpov",""}},
+["3047866428_1477176234"]={{"c2c3",8,"N,D,Carlsen,Karpov",""}},
+["785295942_2336548645"]={{"g8f6",8,"N,D,Carlsen,Karpov",""}},
+["3667277742_2417805951"]={{"f1e1",8,"N,D,Carlsen,Karpov",""}},
+["2623574674_1214260459"]={{"e8g8",8,"N,D,Carlsen,Karpov",""}},
+["1869804193_369069170"]={{"d2d4",8,"N,D,Carlsen,Karpov",""}},
+["1117163341_4237539506"]={{"e8f7",4,"A,G,Alien,Tal","Italian: Jerome Gambit"}},
+["2378937969_2612565395"]={{"f3e5",4,"A,G,Alien,Tal","Italian: Jerome Gambit"}},
+["1772737993_822826081"]={{"g8f6",8,"A,G,Morphy,Tal","Scotch Gambit: Mainline"}},
+["2522336170_2339715931"]={{"d4c3",6,"A,G,Morphy,Tal,Alien","Scotch Game: Goering Gambit"}},
+["1478466867_3700208911"]={{"f1c4",6,"A,G,Morphy,Tal,Alien","Scotch Game: Goering Gambit"}},
+["84597888_2378467949"]={{"c3b2",6,"A,G,Morphy,Tal,Alien","Scotch Game: Goering Gambit"}},
+["2189452787_1240866668"]={{"c1b2",6,"A,G,Morphy,Tal,Alien","Scotch Game: Goering Gambit"}},
+["1969570172_1948210425"]={{"e5d4",7,"A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
+["2112771845_1457208514"]={{"g1f3",7,"A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
+["3945491658_1358929395"]={{"f6e4",7,"A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
+["2086887423_3825873425"]={{"d1d4",7,"A,G,Morphy,Tal,Alien","Bishop's Opening: Urusov Gambit"}},
+["1912782491_2682798611"]={{"e4d5",4,"A,G,Alien,Tal","Elephant Gambit"}},
+["1862383240_1673778784"]={{"f8d6",4,"A,G,Alien,Tal","Elephant Gambit"}},
+["3021105928_3608273297"]={{"f3e5",4,"A,G,Alien,Tal","Latvian Gambit"}},
+["488431246_1600577768"]={{"d8f6",4,"A,G,Alien,Tal","Latvian Gambit"}},
+["2428887776_3215417644"]={{"d7d5",5,"A,G,Alien,Tal","French: Wing Gambit"}},
+["3052558170_473199126"]={{"e4e5",5,"A,G,Alien,Tal","French: Wing Gambit"}},
+["3057779835_795802813"]={{"c7c5",5,"A,G,Alien,Tal","French: Wing Gambit"}},
+["3624056687_1393365784"]={{"b2b4",5,"A,G,Alien,Tal","French: Wing Gambit"}},
+["1397576933_3286272429"]={{"g2g4",8,"A,N,Tal,Kasparov,Carlsen",""}},
+["1277868080_2126119270"]={{"f5h7",8,"A,N,Tal,Kasparov,Carlsen",""}},
+["3972901148_1680783499"]={{"e7e6",6,"A,G,Tal,Alien","Scandinavian: Icelandic Gambit"}},
+["3255180297_828417418"]={{"d5e6",6,"A,G,Tal,Alien","Scandinavian: Icelandic Gambit"}},
+["242536447_1726473082"]={{"c8e6",6,"A,G,Tal,Alien","Scandinavian: Icelandic Gambit"}},
+["2757024483_3726379399"]={{"f8c5",7,"A,G,Tal,Kasparov","Budapest Gambit"}},
+["113214771_891967967"]={{"e2e3",7,"A,G,Tal,Kasparov","Budapest Gambit"}},
+["2764355314_1900482591"]={{"d4e5",7,"A,G,Tal,Alien","Albin Countergambit"}},
+["2090244902_1370724159"]={{"d5d4",7,"A,G,Tal,Alien","Albin Countergambit"}},
+["1005479436_316419835"]={{"g1f3",7,"A,G,Tal,Alien","Albin Countergambit"}},
+["2905300419_351834058"]={{"b8c6",7,"A,G,Tal,Alien","Albin Countergambit"}},
+["1189179102_208270115"]={{"h7h6",8,"N,A,Carlsen,Kasparov",""}},
+["3754461242_389694717"]={{"e7e6",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["4043521327_1114921468"]={{"e2e4",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["2763146791_1655493532"]={{"d5e4",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["3006011623_908918559"]={{"c3e4",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["301428693_2109442995"]={{"f8b4",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["3320275700_512176936"]={{"c1d2",6,"A,G,Tal,Kasparov","Slav Defence: Marshall Gambit"}},
+["3897852478_2054994135"]={{"e7e6",8,"P,N,D,Carlsen,Karpov",""}},
+["4203454559_1585505535"]={{"c7c5",9,"A,N,Fischer,Kasparov,Carlsen",""}},
+["1628132719_2138089276"]={{"d7d6",7,"N,P,Karpov,Carlsen",""}},
+["2398936128_3152939450"]={{"g1e2",7,"N,P,Karpov,Carlsen",""}},
+["3423258635_880259918"]={{"e2e3",7,"A,N,G,Carlsen,Tal","Reti Gambit"}},
+["2165218072_534509550"]={{"f4e5",5,"A,G,Alien,Tal","Bird's Opening: From's Gambit"}},
+["3444857613_2156845815"]={{"d7d6",5,"A,G,Alien,Tal","Bird's Opening: From's Gambit"}},
+["581161506_1141929073"]={{"e5d6",5,"A,G,Alien,Tal","Bird's Opening: From's Gambit"}},
+["393721981_4017447009"]={{"f8d6",5,"A,G,Alien,Tal","Bird's Opening: From's Gambit"}},
+["1026042905_768154060"]={{"f1b5",6,"N,A,Fischer,Carlsen",""}},
 }
 
 
 local BOOKNAMES = {
-list={"Vienna Game: Falkbeer Variation","Benko Gambit","Scotch Gambit","Modern Defence","Sicilian Defence: Alapin Variation","Queen's Gambit Declined: Orthodox Defence","Caro-Kann: Classical, Bronstein-Larsen","Italian Game: Two Knights, Fried Liver","Caro-Kann Defence: Two Knights Attack","Sicilian Defence: Moscow Variation","Reti Opening: Reti Gambit","Petrov's Defence: Classical Attack","Centre Game","Italian Game: Evans Gambit","Caro-Kann: Martian Gambit, Qh5+ trap","Scandinavian Defence: Modern Variation","French Defence: Tarrasch Variation","London System","Sicilian: Grand Prix Attack","Vienna Gambit","Ruy Lopez: Exchange Variation","Sicilian: Najdorf, Opocensky","Bishop's Opening","Caro-Kann Defence: Panov-Botvinnik Attack","Queen's Indian Defence","Semi-Slav Defence: Botvinnik Variation","Sicilian Defence: Accelerated Dragon","Pirc Defence: 150 Attack","Ruy Lopez: Marshall Attack","Philidor Defence: Hanham Variation","Scandinavian Defence: Main Line","Queen's Gambit Declined: Tarrasch Defence","French Defence: Exchange Variation","Sicilian: Dragon, Yugoslav Attack","Sicilian Defence: Sveshnikov Variation","Falkbeer Counter Gambit","Queen's Gambit Accepted: Classical","Italian Game: Two Knights, Traxler-line","Caro-Kann: Alien Gambit declined with ...e6","Sicilian Defence: Smith-Morra Gambit","English Opening: Four Knights","Caro-Kann Defence: Exchange Variation","French: Winawer, Poisoned Pawn","Ruy Lopez: Closed","French Defence: Classical Variation","Caro-Kann Defence: Advance Variation","Colle System","Ruy Lopez: Closed, Chigorin","Ruy Lopez: Berlin, Rio de Janeiro","French Defence: Advance Variation","Caro-Kann Defence: Classical Variation","King's Gambit Accepted","Caro-Kann: Martian Gambit, Ne6 sacrifice","Catalan Opening: Open Defence","Four Knights Game: Scotch Variation","Sicilian Defence: Kan Variation","Ruy Lopez: Schliemann Defence","Nimzo-Indian Defence: Rubinstein System","French Defence","Nimzo-Larsen Attack","Caro-Kann Defence: Fantasy Variation","Slav Defence: Czech Variation","Ruy Lopez: Open","Reti Opening","Italian Game: Two Knights Defence","Italian Game: Two Knights, Max Lange","Ruy Lopez: Morphy Defence","Four Knights Game: Spanish Variation","Nimzo-Indian Defence: Samisch Variation","Semi-Slav Defence: Meran Variation","Alekhine's Defence: Modern Variation","English Opening: King's English","Trompowsky Attack","Sicilian Defence: Closed","Queen's Gambit Accepted","Scotch Game: Mieses Variation","Sicilian: Accelerated Dragon, Maroczy Bind","Caro-Kann: Alien Gambit, 7...Kg8","Richter-Veresov Attack","Ruy Lopez: Breyer Variation","Bird Opening","Gruenfeld Defence: Exchange Variation","Sicilian Defence: Scheveningen Variation","Nimzowitsch Defence","Caro-Kann: Martian Gambit declined with ...e6","Nimzo-Indian Defence: Classical Variation","Gruenfeld Defence: Russian System","Sicilian: Richter-Rauzer","Ruy Lopez: Classical Defence","Sicilian Defence: Taimanov Variation","Ruy Lopez: Steinitz Defence","Torre Attack","Scotch Game: Classical Variation","English Opening: Reversed Sicilian","Sicilian: Najdorf, Poisoned Pawn setup","King's Gambit: Muzio Gambit","King's Pawn Game","Queen's Gambit Declined: Exchange Variation","Sicilian: Najdorf, English Attack","Petrov's Defence: Cochrane Gambit","Budapest Gambit","Four Knights Game","Italian Game","Queen's Gambit Declined","Danish Gambit","Pirc Defence: Classical Variation","King's Indian Defence: Fianchetto Variation","Sicilian Defence: Najdorf Variation","Vienna Game","Pirc Defence","Caro-Kann: Advance, Short Variation","Sicilian Defence: Open","Indian Defence","Bogo-Indian Defence","King's Gambit: Kieseritzky Gambit","King's Gambit","Caro-Kann: Alien Gambit, Nxf7 sacrifice","French Defence: Winawer Variation","Caro-Kann Defence: Karpov Variation","King's Gambit Declined: Classical","Caro-Kann Defence","Sicilian Defence: Dragon Variation","King's Indian Defence: Classical Variation","Italian Game: Giuoco Pianissimo","King's Indian Defence","Alekhine's Defence","Dutch Defence: Stonewall Variation","English Opening: Symmetrical Variation","King's Indian Defence: Four Pawns Attack","Sicilian Defence: Nimzowitsch-Rossolimo Attack","Ruy Lopez: Berlin, Anti-Berlin","Benoni Defence: Modern Variation","Petrov's Defence","Ruy Lopez: Berlin Defence","Pirc Defence: Austrian Attack","Old Indian Defence","Slav Defence","Catalan Opening","Ponziani Opening","Dutch Defence","King's Indian Attack","Sicilian Defence","Gruenfeld Defence","King's Indian Defence: Saemisch Variation","Scotch Game","Dutch Defence: Leningrad Variation","English Opening","Queen's Gambit","King's Knight Opening","Ruy Lopez","Scandinavian Defence","Nimzo-Indian Defence","Caro-Kann: Martian Gambit","Philidor Defence","Caro-Kann: Alien Gambit","Italian Game: Giuoco Piano","Open Game","Queen's Pawn Game","Closed Game","Ruy Lopez: Closed, Zaitsev System","Ruy Lopez: Closed, Karpov-Smyslov","Ruy Lopez: Anti-Marshall 8.a4","Ruy Lopez: Arkhangelsk Defence","Ruy Lopez: Berlin Wall","Ruy Lopez: Anti-Berlin 4.d3","Ruy Lopez: Open Defence, Howell Attack","Ruy Lopez: Schliemann Gambit","Italian Game: Giuoco Piano Mainline","Italian Game: Evans Gambit Accepted","Italian Game: Traxler Counterattack","Petrov's Defence: Modern Steinitz","Petrov's Defence: Stafford Gambit","Vienna Gambit: Mainline","King's Gambit: Kieseritzky","King's Gambit: Bishop's Gambit","Halloween Gambit","Sicilian: Najdorf, 6.Bg5 Mainline","Sicilian: Najdorf, 6.Bc4 Fischer-Sozin","Sicilian: Sveshnikov Variation","Sicilian: Kalashnikov Variation","Sicilian: Taimanov Variation","Sicilian: Kan Variation","Sicilian: Accelerated Dragon, Maroczy","Sicilian: Alapin Variation","Sicilian: Moscow Variation","French Defence: Winawer Mainline","French Defence: Classical Steinitz","French Defence: Tarrasch Closed","French Defence: Advance Milner-Barry","Caro-Kann: Karpov Variation","Caro-Kann: Advance Short System","Caro-Kann: Advance Tal Variation","Caro-Kann: Fantasy Variation","Caro-Kann: Alien Gambit Mainline","Scandinavian: 3...Qa5 Mainline","Scandinavian: 3...Qd6","Alekhine's Defence: Four Pawns Attack","Queen's Gambit Declined: Orthodox","Queen's Gambit Declined: Exchange","Queen's Gambit Declined: Ragozin","Queen's Gambit Declined: Vienna","Slav Defence: Mainline 6.Ne5","Nimzo-Indian: Rubinstein 4.e3","Grunfeld Defence: Exchange Mainline","King's Indian: Saemisch Variation","King's Indian: Fianchetto Variation","London System: Classical","Jobava London System","Englund Gambit","Blackmar-Diemer Gambit","English Opening: Symmetrical Hedge","Reti Opening: King's Indian Attack"},
-at={["2764148308_878960369"]=1,["3403392197_1982343012"]=1,["3650748328_738008926"]=2,["3932144020_1606704354"]=3,["2988707716_1229347758"]=4,["699869372_1488524140"]=5,["3028676344_570925301"]=6,["2530367402_1489522329"]=7,["3305824193_1084532664"]=8,["1554475048_2246324185"]=9,["383142334_601698190"]=10,["3994686858_969635903"]=11,["1890578094_574057075"]=12,["4247475671_1705917951"]=13,["2995402786_1145986629"]=14,["387477184_1120671648"]=15,["3836169339_2821551887"]=16,["3855865744_2064816128"]=17,["932856144_2311040904"]=18,["3027739608_1100806174"]=19,["2009969739_3922864585"]=14,["2644735585_2659898646"]=20,["143199881_39812741"]=21,["1038618714_3280648907"]=22,["401912385_3055976831"]=23,["1745619183_3408007303"]=24,["614354094_1282719563"]=25,["3726609563_3725824253"]=26,["829313241_2513740035"]=27,["3875496916_1513698390"]=17,["2787087532_3318604745"]=28,["1461824584_935018140"]=29,["719152549_1264145585"]=25,["4138233814_2433260959"]=30,["2329290930_3083445522"]=31,["3894041467_3453498081"]=32,["2540095318_3188208272"]=19,["541556865_3668893162"]=33,["53293052_2089643573"]=34,["1700689324_3600788345"]=35,["2470842476_2017239529"]=32,["1332254654_4000339793"]=36,["1742594032_1482001857"]=37,["583588607_192143540"]=38,["566006635_3387226851"]=2,["414381912_2372098804"]=39,["1643239533_91682675"]=3,["2026131472_2852325139"]=40,["715093648_1307542134"]=41,["294341240_1615508826"]=17,["3142500296_4198939635"]=42,["1037784602_3021967190"]=43,["1966156715_1489506985"]=44,["1508886111_2242555757"]=45,["2263065702_3213670257"]=22,["2692399348_4108559366"]=46,["3058733259_763232015"]=38,["2215285042_331087524"]=47,["295095992_3228891544"]=48,["2657070559_392920461"]=49,["1175355931_1610124957"]=50,["896623973_577042667"]=51,["598085746_3568055398"]=52,["2269257780_2883384150"]=6,["2383859979_3536124176"]=53,["429135993_3388330932"]=54,["699942380_29325486"]=36,["653133675_643930410"]=55,["3897339941_3075329825"]=10,["1228276241_2818094027"]=37,["2606450461_2225817313"]=56,["2326852144_169980203"]=57,["1069975193_229634931"]=58,["3226991920_3251485640"]=21,["467170534_3184752324"]=59,["483037430_2488960028"]=55,["3379606001_915485846"]=60,["2344005878_3903036002"]=26,["862917209_4121887659"]=13,["2027264077_2958551491"]=30,["2103990420_3106313865"]=8,["1373586636_2442499471"]=52,["871595122_3554630604"]=61,["1757585310_1561920198"]=62,["2079474030_1210878113"]=17,["88032469_1494733543"]=30,["4119111957_1952518534"]=6,["3551888371_447844566"]=63,["3465058631_1772283255"]=64,["1163715901_3869118912"]=65,["2806991418_2400029438"]=32,["2029345620_2691293691"]=18,["2456776457_2386585870"]=66,["1775551159_3251180726"]=67,["1103114120_3255877520"]=68,["3666345467_2183750535"]=25,["1083238899_3900326820"]=69,["858057322_1666602654"]=19,["797684098_1858107071"]=70,["3734804503_4267017688"]=71,["1704989525_2660931248"]=24,["884616807_1604857180"]=72,["111936151_1495964904"]=73,["3672114653_2434979568"]=43,["1185956272_2655697043"]=26,["1535189885_2184785354"]=67,["3994705864_427993625"]=74,["629864490_729753805"]=75,["3574630371_2021402549"]=48,["1462840330_616234770"]=54,["2618167085_3768302296"]=2,["2476645128_1594414487"]=70,["1242483029_4154472487"]=76,["503094944_1261694772"]=43,["2602461404_2529015838"]=24,["639183715_1843139065"]=77,["438448434_3700406576"]=5,["3554611104_2001322005"]=78,["2549951040_1678987354"]=7,["1704675504_2636419126"]=46,["4073570227_3796130030"]=3,["398713773_494450870"]=79,["2588251810_984194986"]=80,["3687270841_1828612321"]=81,["1665976543_2965236596"]=14,["3341784484_2264588873"]=23,["2566300772_3275377017"]=12,["2958876865_2766015107"]=82,["1966216710_3383456287"]=6,["901576427_3344541755"]=83,["2661456336_2122783900"]=38,["1954534204_1293586992"]=84,["743622232_3886448276"]=85,["3416599755_2847080821"]=45,["2447209771_3497613431"]=31,["975821802_734524224"]=86,["2139161708_3197753002"]=51,["883380271_184103102"]=17,["3520226754_807863703"]=75,["143234367_2145611048"]=63,["3076108724_2894156131"]=71,["2734241656_114875155"]=5,["1873164116_2161155506"]=83,["527974280_162482764"]=57,["2523200420_723491500"]=87,["891272976_2638615470"]=58,["3641096674_3378848031"]=16,["3297407814_3602657495"]=5,["3573127945_344051813"]=73,["2948717619_481899536"]=88,["3617281393_462444171"]=18,["395942743_3130936558"]=14,["2969427683_1863767315"]=89,["1760342403_625570637"]=73,["3426615939_2174939700"]=90,["3822713847_1212793124"]=91,["1803898132_2261920999"]=92,["3919386614_656259751"]=37,["3948080526_1787668767"]=91,["633951351_3887188308"]=55,["469145827_3585674838"]=93,["2238434329_1643831245"]=30,["3160034655_1271604039"]=94,["1269928575_1178050176"]=15,["4236035497_4260572781"]=26,["2039338638_2832372512"]=35,["1587121158_2352351946"]=57,["3884082111_3578732261"]=32,["4049834942_3784725684"]=95,["1137834240_3804833912"]=66,["2133496676_2240199975"]=96,["3181594810_1110982368"]=57,["3408859915_8557100"]=11,["1455639289_3423785943"]=58,["684420154_3972914460"]=97,["2267961938_3236147296"]=50,["2858601199_2497002864"]=63,["2402235114_1195019315"]=17,["2305462975_3164535553"]=98,["792556611_3072313273"]=99,["3257072904_771082985"]=100,["1295364472_2554548821"]=37,["1296067649_1506142341"]=45,["658790447_612118511"]=40,["221487568_1480210388"]=3,["2559900928_3786091994"]=57,["975412766_1978607406"]=43,["848421164_3627591862"]=101,["631516469_2690218932"]=31,["350661959_3901460960"]=46,["4129886078_789722941"]=101,["940702142_3823206285"]=102,["1165319123_803657300"]=103,["1274245267_2579582467"]=72,["3963488605_2409776439"]=5,["1533653089_3251731635"]=90,["1843800864_3100480321"]=104,["3701143054_3375731523"]=105,["633395710_3776960161"]=30,["1345860765_2212251336"]=17,["2546856114_313470911"]=35,["2844045951_3332570842"]=106,["2901765106_820923863"]=66,["1290021786_4218873201"]=107,["2796262303_1339762579"]=108,["3012321721_3369112292"]=95,["620637535_3420586837"]=55,["3913564067_3099424667"]=51,["444548174_2888391573"]=66,["366563032_3158854649"]=109,["242691836_2662579752"]=58,["3342656789_676557722"]=110,["2783350703_4135182694"]=37,["1244383243_1451000414"]=111,["4187595252_2035262407"]=76,["1452770549_1730644433"]=90,["230252057_3912747428"]=29,["1556166185_981552715"]=84,["1974181536_3381407359"]=101,["1037431278_4276515674"]=112,["2713773920_414943030"]=73,["3076256110_3887918965"]=86,["1175289867_933231277"]=49,["2499421971_3541945599"]=113,["451397213_2813263403"]=78,["336543281_2330303861"]=16,["2941571017_3809699711"]=41,["3859681981_2943201969"]=114,["1696967646_3684597201"]=115,["3627342620_699935831"]=70,["1759584392_3538999536"]=88,["3617797380_2440977701"]=96,["3569344528_1057193358"]=116,["1905183658_3078628663"]=45,["3572465621_1504545215"]=26,["751841937_2059599312"]=9,["824909897_4050088408"]=8,["503612476_1592470749"]=99,["1926630054_3285254023"]=117,["1637868470_549766402"]=55,["3723169625_1007573625"]=55,["2656791352_2495497830"]=51,["1664376627_4070252570"]=104,["3176476189_172411030"]=62,["1055899996_507536894"]=118,["1131725050_3054912687"]=8,["3207812307_1619173095"]=71,["2669409696_3563006871"]=112,["487022551_692408713"]=115,["2366013103_413419270"]=119,["1399617849_1429066908"]=68,["3303043550_2443264723"]=18,["4095454857_3096642540"]=42,["3879053413_354225753"]=15,["1149635856_565034946"]=61,["1912778573_3666381752"]=120,["2396428288_3875564427"]=17,["2440675002_1937444941"]=29,["3567070473_1455064951"]=62,["1930288601_3731204546"]=121,["4069201443_2577989252"]=56,["3388874096_1079186264"]=15,["2981964649_2396004641"]=122,["1355822682_2507208631"]=58,["716171560_651878221"]=25,["2918822772_3916999007"]=101,["1483395251_1307213869"]=20,["1755135029_744787128"]=123,["662831004_373032709"]=55,["2539980411_3269838958"]=23,["428705941_3144738714"]=124,["4197053141_1242901868"]=76,["2471063607_347479184"]=41,["1733487666_1614977624"]=44,["3060797548_1002733586"]=107,["3122719190_1146433851"]=15,["193422607_66594076"]=49,["1842017842_1385781556"]=24,["2960779443_546705028"]=86,["4277888928_3555392071"]=48,["285731677_1642827787"]=30,["209054191_2554492971"]=125,["1856101152_3984312706"]=7,["3890295189_4222476028"]=85,["1451473111_313543547"]=38,["3050623568_3695605375"]=64,["4205310258_2495077682"]=11,["4098917676_2052824470"]=125,["3290647750_448829819"]=69,["401601338_3633330238"]=71,["1124731779_1295465854"]=17,["3427361878_4172894935"]=102,["2065421292_766261439"]=83,["1433062973_2566939915"]=100,["3743654643_3301932781"]=126,["892220082_2625202894"]=58,["1035503799_3110183648"]=127,["2953658622_440603159"]=15,["3446858030_3149551909"]=25,["583855510_1353725705"]=3,["1429071704_3507807451"]=70,["3191430669_720251601"]=58,["2109884936_2766756201"]=128,["2033621088_3982713565"]=51,["1806976197_2260614963"]=129,["992889991_2774822616"]=51,["2097009758_146316229"]=111,["3645436577_613061839"]=50,["1663164618_3089720726"]=33,["195942228_2577854743"]=105,["403256009_4098994625"]=50,["2917439824_3877519575"]=128,["3500085894_1798748097"]=105,["2180683932_2412203240"]=35,["2854234228_1257309059"]=130,["1239839175_2080675624"]=68,["975316267_2926065512"]=12,["1584851663_3871744088"]=40,["1439950506_164689673"]=35,["2596708996_2622929967"]=44,["1639805275_1029219472"]=6,["1988243496_543302923"]=39,["541264184_1843468490"]=131,["4226576505_3381541768"]=36,["3923895959_1935601102"]=74,["3615956343_2970946307"]=29,["415259277_1638898661"]=20,["1460187493_1705119511"]=37,["1928331501_794733307"]=29,["780450297_2395169188"]=132,["680147524_2543008005"]=85,["1975332879_2754315249"]=14,["3018904586_2269763314"]=83,["564414734_3091100876"]=67,["1286362015_489017072"]=92,["871502089_1269970400"]=35,["70539312_1769073289"]=104,["3995699140_83655980"]=32,["4102537171_1824920525"]=16,["2348534932_3209658784"]=9,["1540214859_3646739849"]=96,["4195712532_4012722975"]=84,["2457650856_1603386492"]=92,["2094683841_4132427200"]=130,["74220687_190378193"]=79,["545391177_2041141164"]=58,["239111981_3942727455"]=5,["270270436_2467187447"]=5,["1876490418_1763613301"]=22,["875328328_4074824490"]=78,["3486224055_2109408921"]=5,["576831495_1447332823"]=112,["1567304802_604598833"]=130,["3890732443_2529346961"]=133,["1287370793_1282292534"]=96,["1710787021_3974325773"]=70,["1273882536_336271524"]=6,["4126936459_4259815949"]=20,["1527795581_218564162"]=105,["44550942_2202708348"]=87,["4071442464_780524404"]=81,["2053147514_183509341"]=134,["119033572_3596482886"]=31,["2994619542_662406624"]=13,["2037713137_3573800004"]=100,["357671744_101697628"]=21,["1129085005_1156739983"]=23,["1562704379_2170873398"]=41,["426643220_3373304082"]=50,["4073746784_1669197022"]=132,["2070980779_2732199097"]=37,["3880152175_1941485642"]=13,["3671122500_362291208"]=22,["1748355020_3377060586"]=81,["1089478713_3658705410"]=135,["3193568943_2953286473"]=110,["3679417110_2425919872"]=120,["4122319670_2629596095"]=24,["69410211_2508096360"]=26,["4204028796_2843793441"]=32,["969319238_1483515825"]=93,["4063480439_3838875369"]=63,["2806920557_1570182684"]=136,["3674825903_67310401"]=131,["1215707678_1770130692"]=63,["500872505_617324647"]=21,["1446619803_238395118"]=132,["1566578436_2945949764"]=45,["2636434883_2533973549"]=137,["1574143659_2379805992"]=4,["2438835551_3124607908"]=138,["4274443574_2824923078"]=20,["2219256779_1190203860"]=72,["3039263490_312857089"]=69,["980486394_1990651117"]=87,["3542449381_3951408537"]=58,["2092035159_1717482890"]=24,["1440784683_2038028521"]=21,["2380535508_3907827755"]=81,["4270150132_3284438665"]=112,["404497482_238053888"]=124,["1262051440_2178756235"]=24,["3485341899_2554899864"]=124,["3852145122_1933923345"]=12,["3843921247_2709360132"]=54,["1351362020_1378431100"]=139,["4107142094_2722949941"]=20,["1156536892_1522086120"]=25,["2692940012_3544380611"]=140,["158726636_2135718856"]=18,["3857554377_2215018723"]=82,["948161529_2120592359"]=126,["3304124008_4270709814"]=105,["1606126895_3989913120"]=82,["409474084_1199551250"]=138,["2862662346_3988958582"]=18,["2559175764_90498165"]=69,["1812412823_3984989613"]=4,["2234632388_957074640"]=98,["3082040173_183040929"]=1,["4148568897_1458389014"]=17,["2991531424_2308625789"]=21,["2449118928_2805866304"]=29,["2631003691_2207189633"]=38,["2150742225_1381215172"]=132,["3956548677_2227883659"]=123,["3566848565_1446807450"]=66,["2248670335_1217148891"]=29,["1468498599_1572149390"]=44,["206463857_3290713921"]=48,["1836532583_644340906"]=12,["447811269_1449123153"]=19,["683217186_1496832492"]=31,["1046415114_159064821"]=40,["1775913466_1011230856"]=76,["429284280_2395433928"]=58,["3467307140_3841854073"]=127,["2629064551_3712955691"]=83,["2440902198_3234222219"]=115,["704681465_793419110"]=74,["2503832223_1455385128"]=6,["2062764768_1715938775"]=15,["3970555441_983377222"]=14,["3723997273_1416376647"]=19,["834971824_1049469433"]=18,["619555341_2753829307"]=107,["375256893_3220860768"]=49,["4159187028_2931357061"]=72,["1445147092_858559192"]=96,["1202084005_451240316"]=72,["2873202746_2425624377"]=99,["1822996143_902830513"]=70,["2155531639_3814486589"]=38,["2989010722_1583031364"]=88,["1206275195_1128530607"]=56,["2526021174_1552363197"]=141,["1135372949_288034986"]=9,["4099988748_400848748"]=60,["2319641477_829825948"]=85,["3793231902_627700083"]=23,["2705612914_2215439415"]=28,["1080889045_3612090318"]=131,["3027335381_4128848224"]=69,["320795015_1759548688"]=13,["305035850_1905118169"]=51,["29989093_1752240239"]=55,["1128643821_1876211361"]=104,["297685196_2941263615"]=76,["1973552500_2493473202"]=112,["3075985176_2552881154"]=74,["2469040346_3876042754"]=117,["1833991438_1019216566"]=56,["1139785424_847871370"]=89,["416541380_3571472417"]=53,["3193139259_3671816753"]=2,["1394549097_1366885616"]=50,["2984907375_2270624828"]=52,["1938522340_1903633615"]=33,["1870644467_1809583971"]=42,["1304106476_3486961551"]=24,["1372457208_2331595408"]=70,["276157135_4020280569"]=16,["828103203_166492844"]=82,["294905471_3336186609"]=37,["2459649576_2979617767"]=43,["3754499040_1780077306"]=90,["3072139525_1955372027"]=104,["4250665519_3726788803"]=74,["151945299_4187297521"]=9,["3484712983_2843719244"]=131,["1183571758_2427335353"]=142,["358759224_312956282"]=3,["1757277365_1884283424"]=23,["3998564817_2340888102"]=44,["992211330_3881955947"]=15,["1395020414_3025274762"]=118,["558417065_40038567"]=12,["928399271_3841349942"]=7,["3160560832_700438557"]=96,["3146004789_2834459620"]=117,["3725052926_3363508226"]=26,["1054257739_4218119812"]=118,["1175005835_139927495"]=62,["258346272_378479201"]=120,["3389496034_304287663"]=40,["1671763385_3814257456"]=47,["1850243705_1105868218"]=50,["1775076292_4011363550"]=36,["2254445366_634760981"]=91,["4155089628_3183093637"]=49,["1034014282_2306409406"]=51,["2950282901_2573271184"]=67,["681362784_3055759992"]=106,["692214869_1003580177"]=143,["1208144055_1351814685"]=94,["4071663821_310777913"]=29,["2675115186_54678336"]=99,["4089624643_1033621222"]=54,["2270282629_1527168693"]=34,["2926601992_4038590016"]=49,["759317006_3312820591"]=55,["1033480285_450072212"]=51,["2426559054_2794782939"]=77,["2015817484_488669199"]=7,["3972932762_603153972"]=105,["2198106138_2917262777"]=139,["339517728_2198127788"]=90,["74565217_2869100511"]=41,["183190868_712997620"]=20,["3881353447_399488997"]=87,["958718542_147025912"]=98,["1062117749_2272193637"]=13,["2612573951_562371020"]=91,["3976876427_1079451862"]=24,["3591513296_3280330516"]=140,["3049162126_3303118377"]=40,["268406726_1054943333"]=28,["3846388178_3445499182"]=66,["2658824702_3640582748"]=93,["3633042602_3787878661"]=89,["2993935348_3383478706"]=12,["1585626948_606946769"]=10,["1624765072_1311901586"]=58,["4093009758_1001253200"]=144,["1216026572_2060636973"]=115,["2620108417_3599021564"]=94,["4035854735_793249744"]=114,["2399195524_859011228"]=13,["2595330649_2527541796"]=14,["3693649191_1041188545"]=105,["4056821427_3071460191"]=73,["3522497785_2099809612"]=21,["2565967731_2330510460"]=114,["1468284450_3628258882"]=98,["532884045_735860232"]=9,["110033702_3835735475"]=38,["3573587226_315914027"]=112,["1109319928_1580486904"]=120,["2647592945_4195560649"]=134,["95991721_2063491055"]=145,["1707006974_1726601054"]=129,["490465271_1499714997"]=32,["324169968_4106720406"]=93,["2509064341_2942381466"]=51,["2173679549_2558372897"]=105,["1830413984_1752434310"]=130,["818581760_1069461205"]=12,["3964077131_2499946412"]=60,["657402272_2171755789"]=52,["3082656310_2609926443"]=62,["2398760837_2857871872"]=51,["4159417701_3400451206"]=124,["3028510911_3943197397"]=14,["1775503098_3362618783"]=115,["3510835134_3307553508"]=66,["107530429_4036200258"]=77,["3169368702_3745700365"]=35,["1466138304_802631997"]=15,["1835681309_2425843177"]=31,["2870357585_3042647775"]=135,["2192264654_2303586471"]=37,["163607839_3943777134"]=92,["20524619_3137067603"]=17,["2001272735_2145276802"]=114,["2620292763_744217541"]=20,["1499532465_1712654730"]=28,["1603166620_3825770498"]=86,["1423678724_3357202841"]=140,["3527521931_1988377763"]=77,["2438136124_3756771654"]=74,["3897605644_230259012"]=16,["913916493_3626846197"]=39,["1030152554_3358713903"]=118,["756357554_1245760195"]=101,["2675540883_1316828886"]=111,["17235260_176381932"]=86,["3326638044_3737248549"]=146,["3310629940_964701821"]=43,["944938165_323298231"]=111,["305863001_1393572849"]=17,["3522363818_2298818665"]=6,["1017833421_1782418276"]=17,["3359960609_3852236993"]=144,["1292811863_3259397525"]=5,["491200994_3591943871"]=44,["3800453381_1014648726"]=131,["4289962177_4275267476"]=124,["1103596304_2753542914"]=36,["3407642949_1035310911"]=32,["3498032990_3575250452"]=5,["362470405_2370910728"]=68,["2626441103_3133735697"]=87,["2715942436_1518540790"]=125,["3036428688_1242181271"]=101,["2010576684_2404865301"]=99,["1065637214_282474217"]=144,["2338724392_1279588633"]=18,["2123479537_2086148582"]=18,["2196968238_4064464837"]=39,["2481209156_2509905154"]=46,["958678575_2380145983"]=71,["283498602_3606150750"]=127,["2578890780_1998157830"]=136,["2062149546_2240548900"]=83,["3946182469_4000499915"]=76,["1374334571_2162049912"]=23,["2890014916_3808446921"]=8,["2968987261_3542949953"]=79,["4052243882_2626711220"]=36,["216847963_1389909064"]=123,["3825448048_3274857462"]=135,["4117991882_1847123855"]=98,["3346634692_1168952708"]=9,["2037902673_527198431"]=86,["3063932092_184579768"]=15,["233146950_688887312"]=139,["616797138_2173102414"]=8,["3749278665_3506782825"]=7,["3978868815_3188035263"]=134,["3122950021_3444464015"]=88,["2314530015_2576341992"]=99,["3463251708_3101984005"]=22,["4185907634_2893922774"]=16,["3416669371_2316963523"]=37,["1970125150_2323978205"]=18,["3974347732_3904353560"]=98,["2616678495_1869382657"]=11,["1435122498_1319908435"]=46,["1363325487_3891094572"]=30,["1451612535_1489157090"]=34,["175457415_4267395925"]=47,["145124433_1621751335"]=54,["2518505117_2769549242"]=79,["754231753_2155311311"]=92,["1484207352_1675958796"]=60,["3407487778_1622849341"]=107,["3089341225_2744979402"]=82,["103063503_779849985"]=60,["3494831329_2525664136"]=112,["3777957362_314112762"]=60,["888020167_430336252"]=29,["2645593138_182963977"]=60,["1969593211_123312062"]=60,["3930717995_1613908573"]=25,["1573056238_66777793"]=18,["3786147379_1277199942"]=60,["1883834961_1902336208"]=10,["3819218368_2492422030"]=81,["29304851_1931113453"]=81,["3859852440_2214166137"]=81,["2275966168_2387878113"]=1,["4008476121_1270530866"]=130,["2849442177_1409725362"]=123,["1420576536_1437208287"]=85,["2475359963_1181673107"]=81,["90859912_1127414021"]=66,["112543578_1704222421"]=43,["2904912682_1799775178"]=89,["1691607797_153393363"]=93,["784628789_2299731476"]=141,["2071267133_2848691316"]=141,["2454608873_2136586608"]=141,["1232227621_436946062"]=141,["3923335362_2599308770"]=141,["2002712443_2676602819"]=2,["4090154618_3938366584"]=64,["4005336713_4057767775"]=26,["1694529097_317003277"]=53,["433512081_2190962163"]=64,["2577168909_3446144259"]=74,["895096815_2203995068"]=146,["3783381808_2802869923"]=1,["1635677699_1484159580"]=11,["774596418_446939715"]=11,["4122471243_319777700"]=11,["487093689_1683280038"]=11,["112492875_1160309413"]=28,["2473951778_1158391034"]=11,["2874582321_2179458025"]=135,["2110975179_691536174"]=129,["1064799971_467320694"]=11,["3908083186_2459609845"]=41,["991171421_2525107106"]=36,["3895052597_4042209266"]=11,["3991664920_3420372988"]=15,["3336731680_2778802931"]=11,["1880731633_4178709826"]=34,["2431089428_2403163670"]=114,["2365182911_1732474872"]=85,["844358611_2333948967"]=55,["4055204532_2106026725"]=72,["2751789500_1566564485"]=72,["3670548646_88962760"]=61,["4081727084_91912527"]=132,["1494136184_2074060712"]=5,["849468365_852990721"]=48,["313663670_2185082724"]=6,["1407965621_863033019"]=105,["822517909_1201287679"]=63,["1908041524_2529413850"]=54,["3367526567_1362148561"]=19,["3203287423_2415116671"]=132,["123191798_306624002"]=94,["3531867381_290140920"]=83,["1818278849_403468269"]=128,["695798595_171738667"]=128,["2743642624_1876352484"]=86,["272443279_761209033"]=139,["3578013690_1725082567"]=128,["1100177793_2580135248"]=99,["1825588699_3909741102"]=84,["863903520_3822488269"]=128,["2788410784_242415235"]=139,["2652652298_3655077556"]=47,["3627626225_1091137602"]=128,["3319890744_1163511451"]=128,["921953035_415657474"]=128,["3512493952_3894764438"]=128,["984854229_2722891073"]=128,["2239432578_1424858535"]=128,["3250016815_1436966166"]=128,["3803285521_2781608136"]=128,["3183236751_3671591449"]=129,["2043537254_1628044086"]=128,["2375383694_2052183660"]=128,["3199902970_2929175784"]=117,["1886261278_4292652072"]=41,["3894714434_4189525204"]=20,["4076996796_4038059894"]=23,["4250241880_3421177255"]=88,["3507207036_1793679758"]=35,["684170405_2973331596"]=69,["1839445361_2059306519"]=41,["1446668387_2113321720"]=51,["3124576202_2773111848"]=74,["1501780223_1627953041"]=10,["3659667498_3183838105"]=96,["1677396053_1556384909"]=41,["1187823087_4283932599"]=41,["3327941573_3921639351"]=39,["1707763665_255474281"]=41,["3702691390_1087844740"]=36,["145545145_3643567124"]=95,["4191696673_414285663"]=2,["1239520236_135916130"]=28,["1069108995_3715998159"]=101,["1555007205_572353372"]=43,["1148735369_4238369005"]=136,["574161503_1278119846"]=101,["802211484_3613982397"]=43,["4222167249_148870792"]=101,["2459201359_4040007377"]=79,["2687852778_2301425982"]=93,["3883868024_2526264112"]=13,["2467185101_1036928662"]=115,["1205159039_67152274"]=46,["3749914996_4011028578"]=40,["2878496521_3994216752"]=98,["1114806437_1033908950"]=79,["946249579_2600132462"]=90,["3539309412_1941784104"]=146,["3619907841_3867253360"]=31,["2185108901_1893282144"]=79,["2124711955_460679104"]=74,["580192322_4030478348"]=79,["1585752920_3054902095"]=68,["743104915_2138016847"]=22,["1709501599_4137247780"]=79,["2445046135_3988867454"]=79,["2403389015_1204209490"]=90,["2453864194_2046419891"]=92,["571248627_3450107722"]=92,["4180711743_2834729652"]=92,["3076053683_768834100"]=66,["2783289311_3587239632"]=45,["3908178600_4266637467"]=17,["2449898003_4123173521"]=62,["754434213_1216499796"]=92,["791283199_2637141141"]=92,["37690588_3577310670"]=92,["404739808_3132577697"]=47,["1172326186_3986756776"]=58,["1964044885_1480952"]=147,["3615004527_2000134405"]=47,["1278478905_1662704768"]=93,["438085820_1852213273"]=47,["1998123265_1311004221"]=47,["1395868306_1464007522"]=135,["2857985169_1605106036"]=68,["3511243339_2601105067"]=47,["3347914520_3920333007"]=128,["705133469_1810079175"]=5,["3745384747_3715605222"]=63,["3032047928_2338030487"]=36,["3346092496_1143982549"]=3,["2929767860_3134938719"]=34,["1308617254_2815769883"]=148,["1798871652_1995500958"]=47,["3050714873_304922845"]=47,["4125416197_3188573351"]=33,["4142449900_550717718"]=101,["3522803316_31455247"]=20,["654879078_1990885108"]=47,["1859481616_3660914459"]=121,["3545248910_1844597678"]=47,["1979170348_3296565653"]=5,["2614508322_3405314587"]=7,["3233036191_2394514236"]=73,["784127284_928770073"]=110,["1463094049_1014714665"]=149,["1943064277_725688784"]=73,["2981246598_456338391"]=111,["208917809_2892760379"]=73,["2534915915_2133002676"]=73,["2979695885_3880845072"]=8,["1595631927_1972344073"]=82,["2353742044_1850141812"]=12,["3628248586_1039577515"]=73,["3509552105_184867648"]=123,["26948349_2672853759"]=8,["3006039220_1425586249"]=5,["3549152206_3585642711"]=73,["1701483944_3425584807"]=117,["831156725_2301176783"]=32,["724582655_1188666472"]=6,["3394183571_3788997389"]=80,["3819471505_2359408364"]=18,["4175008197_2529935893"]=140,["1771541017_3779789203"]=150,["364544679_4163258960"]=15,["344067591_4246360166"]=124,["2707210853_455058253"]=18,["3192802877_2259905241"]=10,["3474747761_1736199400"]=18,["1929993211_1454698432"]=18,["976259642_1166815137"]=60,["1742022016_2949497458"]=18,["1953722585_1466163277"]=18,["497230311_1247828008"]=18,["2779623229_420144152"]=18,["3752385590_1105312257"]=136,["2360198844_3140603041"]=18,["1242411345_2027554562"]=127,["1980313626_1363237887"]=144,["834028348_3286648148"]=127,["997571967_395934034"]=12,["2194848374_1713244088"]=127,["513680002_2198860613"]=45,["3883883771_2431085547"]=54,["3450278551_3511240909"]=5,["3301746268_1357301183"]=127,["765992553_3804234299"]=40,["902983120_1969384804"]=127,["688221199_337446893"]=127,["1394326557_3080307825"]=72,["1240410692_945323767"]=51,["3496538441_108493641"]=61,["4023105138_3115508976"]=123,["4126959010_1347107270"]=146,["3177566193_2548455996"]=58,["310608933_585478630"]=107,["567614356_3596386855"]=146,["44770079_3218538267"]=12,["1219195103_4037079911"]=7,["3055990860_1154356155"]=77,["511776032_3095686514"]=82,["4195385794_2940087830"]=55,["208454201_291417516"]=86,["2541321506_2742110412"]=33,["3458372283_314715297"]=146,["3985523577_2580496553"]=64,["1192071924_1597924349"]=93,["206044011_2524364094"]=91,["718340007_2443486101"]=146,["3155543144_2541748900"]=140,["2206587602_590303517"]=140,["1027953749_1849182706"]=136,["2622646778_4240795852"]=115,["3100872002_3859715615"]=26,["3672393948_738444611"]=110,["766131353_756816165"]=136,["2022681872_680565574"]=30,["3144615766_725137428"]=136,["3851725408_1808454540"]=100,["1381260162_4255814928"]=136,["132456586_3715243888"]=136,["3989557579_1807592954"]=61,["955523926_793321017"]=29,["2219611976_3256229722"]=2,["3236670527_418301865"]=120,["1298662782_4114321469"]=130,["342182641_442350060"]=141,["4052570883_642695253"]=151,["4067058913_1614112986"]=100,["4204733846_3683695232"]=2,["4081111820_3439711260"]=31,["454254678_2485837978"]=2,["1319246686_3035785978"]=2,["4231533082_824084935"]=111,["2992768118_2944081152"]=86,["1326181128_2134160797"]=96,["3363523347_2184579199"]=50,["440754158_2258641266"]=63,["2643594770_1448355706"]=50,["4086315888_1798725871"]=2,["2602402796_1197661660"]=47,["2852313722_3639720284"]=2,["1156006670_1012694253"]=40,["3223374257_4224066170"]=62,["3256769947_1007292653"]=39,["2577388192_448236517"]=75,["1145638838_3527430217"]=1,["1476210037_3089989596"]=51,["1114797353_2520595202"]=132,["1620921957_3814773613"]=72,["3646788113_149910622"]=32,["1471783461_475744443"]=132,["3891778260_2819021890"]=132,["2579122226_3341839852"]=61,["1133794451_3922481680"]=82,["1080356597_1795040552"]=132,["1735590322_4025286672"]=53,["794325996_93949118"]=128,["1360642128_1265463289"]=132,["1265187356_3917155625"]=106,["174269263_2941549834"]=133,["4002971333_3377816261"]=31,["2900058552_3714856974"]=132,["2136657366_4209232486"]=87,["3231077370_1472972622"]=87,["2275228523_1056516467"]=80,["3060067276_1219671554"]=5,["2190835262_2265430647"]=87,["3707443522_1169413067"]=85,["2400743078_3679524800"]=8,["3055249648_3148196658"]=90,["3400331039_3198923704"]=71,["225912374_3749957422"]=106,["3001662447_924269957"]=87,["1201802073_3756797853"]=87,["3213322138_1039518240"]=87,["1372849249_4199667053"]=82,["3600930106_1826259993"]=132,["2052716653_4024115751"]=68,["4091159650_1569834729"]=82,["461363196_3515138236"]=82,["1279738864_588983404"]=60,["2812207596_264821661"]=82,["1154575533_1104935407"]=82,["2136331105_1644932701"]=77,["396209659_3866165674"]=82,["3567487838_483077882"]=105,["1433122155_1528714632"]=129,["1061428397_653113957"]=32,["3857108260_3020436389"]=145,["1301892871_3947510363"]=129,["328359903_1432088203"]=129,["4243413684_2697321545"]=16,["3944208132_790405151"]=129,["1532602357_2604741862"]=129,["4212168319_3527364752"]=107,["2226359707_1427272827"]=107,["184170416_3448645494"]=107,["2773368993_3322976140"]=130,["1598770360_3981880598"]=107,["2992338785_1246764666"]=152,["2989003202_2717956234"]=107,["3665983551_624921949"]=60,["523459860_3870100700"]=125,["3143884387_3579058356"]=26,["4204114455_3594124284"]=3,["2944216549_1391499301"]=125,["4196139009_966769903"]=62,["4117855940_2409357712"]=108,["4216999399_3996673556"]=125,["56017672_3183639795"]=41,["458468544_3082350341"]=144,["3051897716_223685463"]=144,["2670881998_2278782715"]=144,["3482069762_392528116"]=95,["2013961936_1371663416"]=144,["3590088536_2080256435"]=55,["1601266952_165396704"]=84,["3474047575_472934074"]=95,["2387056591_3950476176"]=146,["506839131_1642109892"]=81,["3812999454_933476621"]=73,["3723474260_1138834998"]=5,["4147063749_1487396654"]=98,["2742259396_2278004145"]=123,["3961954181_3306302894"]=123,["1182750596_1031780771"]=14,["1221921740_3694337114"]=123,["2102935351_761442152"]=86,["3667309897_2345531798"]=26,["1738440059_2920834307"]=84,["458244417_2088073053"]=128,["3690650674_2414304652"]=88,["3501828515_1413142469"]=106,["1275927401_57268217"]=61,["3637726404_2553878593"]=123,["1071210868_1829435759"]=111,["122113109_931069267"]=153,["1310095115_2652748144"]=125,["2981066475_2973045522"]=90,["2182141101_2283939087"]=132,["1087840031_3315695141"]=127,["2562684592_3141598468"]=114,["4180282472_2890749787"]=54,["4010613364_3291756277"]=25,["1465736246_1739041083"]=114,["1624204788_38132300"]=21,["2149478214_4079468061"]=111,["100718895_3112419357"]=59,["1109504973_4284290497"]=38,["304217470_2622184601"]=21,["2841314300_3988261550"]=114,["2321406402_500543344"]=114,["1550439632_3096384137"]=71,["1241572103_2590322391"]=25,["3979241461_466236605"]=45,["1069116878_1377058062"]=112,["1046511901_3861246396"]=25,["3140635916_2699377893"]=13,["1125062325_2598710649"]=25,["3041000884_3557826863"]=35,["3645375399_4272777241"]=25,["4199471513_247516615"]=25,["1000364641_761274615"]=69,["905345788_2946069160"]=69,["3945197515_3979149348"]=69,["3467971788_2327564314"]=88,["1181171913_1639500086"]=69,["154292616_594374953"]=69,["3681011734_1858485668"]=69,["709024495_1392463456"]=33,["3655137462_2676580787"]=86,["572682902_3797946734"]=130,["4111456717_3371803670"]=21,["3814587453_3348379728"]=112,["2194757159_2863245197"]=35,["3140487766_4113070603"]=36,["1428496120_699847973"]=77,["1344725091_158468278"]=3,["3598867753_968967418"]=12,["408951392_2125392182"]=103,["3240221053_3150875450"]=77,["432940448_1915955389"]=70,["1112083236_110816498"]=37,["211927282_2739719949"]=124,["1235296344_3639133997"]=36,["2562481263_1963395863"]=34,["1429548765_3979355114"]=43,["3026852069_430876830"]=138,["954083771_1087364783"]=105,["956609982_1507290759"]=27,["785817419_1523563348"]=68,["3721559118_3643103491"]=76,["2576509914_1237415022"]=24,["2814342636_1767439565"]=22,["3801378345_2239646113"]=19,["285200787_3010812501"]=16,["284612_3580806650"]=115,["2366317732_3664108811"]=136,["3860239931_2934728243"]=46,["2829598037_1331400788"]=99,["3968556473_1622932167"]=36,["3550363213_2661619878"]=88,["2696785850_3155576575"]=38,["1475452149_3918452354"]=23,["4273297221_3756421131"]=23,["1900672880_3143484611"]=139,["3153639719_928900713"]=144,["1211956023_1007969242"]=7,["602720591_3798725005"]=33,["315203836_4228923767"]=83,["877776391_3216257327"]=77,["2314926237_198135497"]=4,["686959774_3243941870"]=34,["2913902687_1292561709"]=76,["2978046944_576229086"]=40,["3507801193_1537264773"]=89,["1650065155_3935275583"]=34,["1113861170_1000601507"]=76,["1340480131_443656152"]=47,["946793377_1179491500"]=96,["279411681_79668620"]=100,["1532195559_2499708000"]=40,["3747879831_3737937436"]=36,["850227188_1965534205"]=62,["1339111265_1318673439"]=43,["2303432798_2990836414"]=68,["3611732854_1193616930"]=81,["3296285858_859904340"]=36,["4228528192_3679378913"]=80,["792343880_1542664609"]=10,["431187184_3498480294"]=15,["4113325363_2949270710"]=15,["2650176742_523775923"]=68,["3767632911_3524365543"]=120,["2255065465_1016823834"]=45,["4247156111_1097204932"]=130,["4051291445_3544064538"]=10,["2784916707_119933714"]=31,["185374467_2759574869"]=91,["3232205192_54835491"]=49,["3099755022_4175822767"]=154,["1910477918_3923159924"]=4,["1617645703_1158480634"]=8,["1513439615_2973881906"]=20,["3731243133_3679748713"]=1,["3282398547_2951246036"]=29,["3321264477_1365662291"]=135,["2974322125_3202272021"]=86,["1246688546_162862519"]=54,["2125681089_2246314756"]=52,["3339306365_191188846"]=86,["2581734611_1920821135"]=7,["3789190978_1233025979"]=95,["3020964153_986766178"]=56,["920245209_2566669448"]=106,["4233451261_2278648504"]=117,["3046829892_3862000861"]=35,["2972567099_884931342"]=65,["2524104254_404311524"]=106,["3887119540_4109291591"]=1,["1984219235_106112807"]=7,["2769956807_4239739254"]=154,["1029160460_2556244903"]=120,["2741868233_656637043"]=133,["1810154583_2661671392"]=12,["2651771528_3483493447"]=89,["3716586680_3424841136"]=100,["3869488016_2330887416"]=38,["3739816813_1813866703"]=36,["1239438875_658630346"]=43,["3717580394_3461229574"]=46,["375104569_961159095"]=5,["1100199038_3566309872"]=21,["1230444601_3764244273"]=51,["2430790191_2034955132"]=92,["4207699456_3079142854"]=91,["3686452177_3671456913"]=83,["3733701284_2101160107"]=71,["1765356283_2745752648"]=78,["1860498650_4286992453"]=8,["2581526084_2782719023"]=20,["4083053439_2600481031"]=46,["268384903_4250563792"]=16,["5216624_2673735872"]=14,["1559110500_2296318853"]=10,["2236580305_3687249419"]=35,["870645014_613092757"]=24,["3133627200_1681981815"]=31,["623003121_3725997279"]=60,["1593660117_1616287814"]=3,["1946987315_3426601798"]=115,["3700683218_4153798726"]=126,["3256316474_2790565458"]=63,["3505052705_3870919510"]=42,["78166872_1807082905"]=132,["1192713741_906208422"]=75,["3315019514_692561182"]=55,["663702842_186986478"]=62,["294069211_1249582469"]=55,["2066662103_3455721165"]=15,["969524470_733450237"]=1,["2714817295_3449599031"]=14,["4252540444_970342753"]=123,["1292006006_1792723408"]=81,["1247241678_2066751897"]=124,["3272516175_4289623148"]=155,["1145819791_4250901954"]=98,["1313793463_3455178155"]=10,["1884498340_3113468407"]=3,["3663598249_426568492"]=95,["147030677_1790100861"]=1,["559415538_160193137"]=112,["35358596_797761745"]=9,["1985265600_3560254934"]=120,["1936149339_3682643453"]=136,["234674560_1331613222"]=151,["700613239_1208453265"]=22,["3952850853_813988690"]=9,["105141203_200330316"]=68,["34962688_454054042"]=45,["2193840233_3490684238"]=112,["96079845_3432461574"]=30,["1338499364_3481543285"]=105,["435507077_2964539239"]=68,["86048718_1107257058"]=124,["3742101464_4243024544"]=91,["3612368963_2958413839"]=93,["2332031365_3424849698"]=56,["3757723841_698711088"]=100,["2626732660_522060667"]=113,["1504679526_3338893623"]=74,["1769754667_2354148215"]=70,["2292380561_214411225"]=156,["88959406_2808565714"]=90,["2437584544_2956991119"]=19,["1582725445_3198987962"]=45,["1409963297_3412145334"]=68,["4204112642_2974569464"]=110,["1185736125_2575187632"]=40,["4206081191_147145780"]=1,["896867128_1415075345"]=9,["338282614_2311373381"]=14,["3971416567_2645889491"]=21,["155640253_2069121957"]=89,["2460131608_381258072"]=74,["4243181012_1865859293"]=112,["2813543517_673774561"]=105,["609295304_3794473948"]=72,["2603047195_1887707705"]=42,["2768315969_3101790725"]=29,["3801375238_3024500972"]=19,["4277234279_2751567001"]=74,["3822994154_1541534283"]=41,["373240587_4221259684"]=74,["2130741743_2845212881"]=14,["4099436182_3369113651"]=79,["1676363499_1844596080"]=10,["527826371_3111418117"]=10,["3111680121_2023189250"]=28,["144136935_2595400514"]=60,["1234686399_3350029711"]=33,["3938893674_2555895327"]=118,["2096787065_396331651"]=156,["3212911541_3842901902"]=19,["2209113481_3971285735"]=101,["809350479_1410782885"]=45,["2106541127_905590340"]=36,["4167153419_513194283"]=45,["1776485553_668017003"]=25,["2862797872_4105250914"]=57,["4078294773_1889603600"]=42,["1971121223_4135288733"]=2,["1548780009_3252517951"]=17,["1004209810_975440342"]=15,["993775059_313532147"]=88,["473367599_1793184950"]=76,["1606145329_2258702431"]=71,["4121470780_3366298875"]=105,["888824889_2010282215"]=33,["286663424_2076147419"]=40,["2567495910_664285164"]=56,["6143341_1241027637"]=79,["3269895394_3643216959"]=63,["4051618851_934130590"]=33,["786765878_831538727"]=91,["2593661039_1277455237"]=119,["4041928164_126964399"]=8,["3263629582_1467859837"]=1,["799003729_2007385531"]=81,["2256829486_691449198"]=20,["1085654949_4032981797"]=51,["976791583_3360731074"]=18,["790097662_2344662234"]=120,["2663769224_1758085602"]=51,["1126258943_1877938400"]=30,["3629946841_508937162"]=125,["2107264323_2994002970"]=98,["2057482861_2970584922"]=51,["1718749527_3427247515"]=86,["4063276119_285069002"]=85,["2330578696_3524937484"]=33,["58663204_203522985"]=125,["4029838829_1870585834"]=7,["200279980_1807075310"]=58,["1666382354_3187943258"]=129,["142628158_1188368781"]=46,["497917996_2628185080"]=84,["2706739825_1886176380"]=2,["657862284_3189514271"]=80,["1064495700_624112200"]=63,["300638621_3334934865"]=50,["1668325625_2593706638"]=24,["1974995372_3845901994"]=135,["564499991_4286630692"]=24,["528115641_572563871"]=24,["2759753099_304752108"]=66,["1653262914_1133536195"]=7,["1198156025_1155331491"]=8,["2309822188_1163979220"]=28,["3710385765_2139270416"]=9,["1745963374_1722390512"]=40,["2571205448_1932274652"]=130,["756423767_1024321593"]=76,["298549229_3102408246"]=40,["3432989348_3182545121"]=72,["429083811_1894088864"]=61,["2333482627_1343031008"]=61,["1377800422_2690849799"]=42,["2144763308_3155629629"]=48,["4127377066_1949166049"]=68,["2340709024_4259072072"]=100,["2182288981_4225827097"]=51,["1705872416_1360339124"]=87,["185587584_3456778399"]=16,["2555780374_627764588"]=99,["3586718666_2626292946"]=54,["1134686984_3319361768"]=31,["978157378_554420112"]=150,["1242308220_4055673149"]=114,["3075762101_1341757156"]=37,["3767937812_2606990382"]=17,["627514062_32080881"]=118,["4036197894_1965933647"]=5,["1551671855_3474841683"]=53,["1055094146_1513138379"]=54,["2819080798_1506370936"]=95,["56863612_3079544634"]=40,["937510885_4238402827"]=53,["2356425994_1350270048"]=19,["2641848704_2024629699"]=112,["3631386114_3219378619"]=15,["4042265990_3126147174"]=134,["24409299_1914976164"]=8,["3253743854_979365912"]=157,["2716751640_178336094"]=123,["2259640661_976975607"]=2,["2647321679_3358515630"]=16,["1029673597_756738901"]=50,["2841363830_4015578124"]=14,["1061994160_3150427485"]=34,["2426159363_255428349"]=12,["467860929_3473212012"]=41,["864937582_1733056526"]=45,["3353871370_709742718"]=33,["3955174653_3392271949"]=64,["432718478_1929341475"]=106,["4161817567_3692150314"]=9,["3945619499_2720814175"]=10,["1609710726_339535447"]=74,["618738763_1331886751"]=4,["338740368_2566560481"]=62,["626746928_2050301246"]=71,["1129976461_545125128"]=10,["2524602273_1816935846"]=35,["3322320010_2255226593"]=15,["3372051865_3431045374"]=1,["1677007655_3533895311"]=114,["3571370753_3127072286"]=84,["1621277435_3360022949"]=158,["91761008_177406523"]=47,["2051461298_2856899546"]=84,["2636086311_569313322"]=37,["1799820382_2958985144"]=131,["19672284_306855527"]=42,["4151855764_997983649"]=6,["3332323115_791848406"]=18,["3397653860_1295949680"]=29,["289373728_563817213"]=43,["942729837_2329297587"]=115,["3017212543_545373651"]=6,["3354832777_1391941578"]=61,["4110532373_2660020964"]=38,["1107997820_2216884734"]=29,["199357964_2435710748"]=137,["3389879283_3927382154"]=62,["1727483426_1767538395"]=7,["3669853662_717777789"]=91,["2632282461_1796722554"]=23,["2401281125_3995434963"]=70,["1529265363_456117037"]=70,["1242876155_2993942206"]=70,["3885892611_3302000140"]=156,["3860550743_514830847"]=26,["1167396673_1809248927"]=159,["3814039088_1122335065"]=160,["4270666745_1186320256"]=160,["1337290940_3589443021"]=160,["2492032624_2963304499"]=160,["4250604896_1629227515"]=160,["2445266696_1669439431"]=161,["2355585729_1741760798"]=161,["1029644676_4103498579"]=161,["3865261896_2445579949"]=161,["2410759256_1081667429"]=161,["1864936740_722344994"]=29,["4092087687_2973943243"]=29,["547047233_1176185976"]=29,["3835039554_2327175773"]=29,["3348157820_2060994435"]=29,["2704580206_1842455890"]=29,["342109042_2957925655"]=162,["572600993_2329347067"]=162,["1567124565_1287544996"]=162,["2996823418_2283851298"]=162,["2023969931_1416990674"]=163,["3051517096_2509646707"]=163,["2208787835_2937025951"]=163,["4243469199_1768298176"]=163,["1577413727_2186299032"]=163,["2052659518_1990215073"]=164,["1056330197_1834876371"]=164,["4137809876_3275320537"]=164,["3530770467_3583624856"]=164,["4219412468_146007348"]=165,["634633290_419461511"]=165,["1221716361_3388906585"]=166,["553884313_407037329"]=166,["4198468693_2098206831"]=166,["154004582_546287862"]=166,["2281764458_1332894860"]=166,["832194694_1776037027"]=167,["2815103327_2045961807"]=167,["1764539702_801786899"]=167,["2643353758_1647084112"]=167,["2507824728_144118016"]=168,["2649835553_710113595"]=168,["693361504_365018527"]=168,["3278523164_3409464600"]=168,["2870314464_1855491764"]=168,["3057960874_4169371314"]=168,["2040982828_610589325"]=168,["1553029270_2281163191"]=168,["1100107909_2078039492"]=168,["3017959095_430693517"]=168,["2564250359_45737299"]=124,["1821361951_434227209"]=124,["1681744208_3405229627"]=124,["1184506037_1394392979"]=124,["2644915833_911098477"]=124,["864943867_101302930"]=169,["2268032442_966460982"]=169,["2719537152_2584220940"]=169,["3887577837_229130648"]=170,["105586833_696190493"]=170,["2323775814_2684233331"]=170,["1951493075_2085605254"]=170,["3810089190_3367657572"]=170,["1138201028_2349231955"]=170,["2279266759_1084793206"]=170,["3199548160_594791082"]=171,["704448565_2542167368"]=171,["4145259688_4082780171"]=171,["3525579026_1355373361"]=171,["2066392212_3636353608"]=171,["3682709875_1482380068"]=171,["927950206_2818169166"]=171,["594339323_1168676946"]=171,["3301138800_3041629638"]=171,["13511027_2045074403"]=171,["1161179662_3984704789"]=172,["2345770599_3149492041"]=172,["2985159157_2528820252"]=172,["3466901249_1356062531"]=172,["1817176273_3152383771"]=172,["2772206588_2636133117"]=172,["904819642_2293268662"]=172,["1053106507_3345845149"]=173,["589139074_3275570500"]=173,["3374587134_499436995"]=173,["2029848087_3754871560"]=174,["2534051640_458253710"]=174,["4211820606_3549750840"]=174,["1816361739_1734429146"]=174,["3976156124_3592340318"]=175,["413650484_3443977732"]=175,["3431903234_1263621605"]=175,["2212208963_159706618"]=175,["354327180_262163659"]=175,["3238959021_1822225488"]=175,["648090406_2625632708"]=175,["3585307413_3252703581"]=175,["2002578930_3065628899"]=139,["1787052091_3001646650"]=139,["4258034446_102552024"]=139,["2747753430_3087861000"]=139,["2408611363_2329911081"]=139,["647941029_44605008"]=139,["2194866109_2038633679"]=139,["2434747448_1805025012"]=176,["1472493216_4212350760"]=176,["1243405161_4282640881"]=176,["3173157010_1780969418"]=176,["3197295539_1501421921"]=176,["1254770267_1109773371"]=176,["3050101589_4201376966"]=177,["2468785077_2354395965"]=177,["2544865895_3649786454"]=177,["2882319794_2452065007"]=177,["3922696310_1122760662"]=177,["4223586860_512956657"]=178,["3581241145_1272776176"]=178,["3386380386_2974975112"]=178,["4178411255_2359625310"]=178,["513997436_2084965322"]=178,["2003863916_2918871554"]=178,["66874732_1147462340"]=179,["1781407356_2514000652"]=179,["2319444481_2558641790"]=179,["2648042012_844705975"]=179,["2627295648_1108167862"]=180,["1509700944_899483035"]=180,["3054222463_4043549469"]=180,["3194050840_1023435929"]=180,["3618843144_3971751249"]=180,["60445758_1789634224"]=180,["1346419045_2867552435"]=180,["1728774150_3866342371"]=180,["3684943155_3283837585"]=181,["805001435_3638775755"]=181,["3361004624_671105631"]=181,["1695051946_146645412"]=182,["1835177421_3300814368"]=182,["699318368_3321212561"]=182,["3445368918_1116685277"]=183,["427120224_3298359356"]=183,["4135771983_415418"]=183,["1072804962_650373980"]=183,["601348270_3230461231"]=183,["3320701044_1166593061"]=183,["1036553399_2811308440"]=183,["1263461770_1744969941"]=184,["2881905768_2384572013"]=184,["3077247795_1957572373"]=184,["4178782290_524152222"]=185,["223065530_73777348"]=185,["3647130508_2188540709"]=185,["2520242893_3232219962"]=185,["1905811014_809815726"]=185,["2472798847_732155977"]=19,["875579094_2713291971"]=19,["3550462557_1364885847"]=19,["2152017670_2434418516"]=19,["3013527919_1020304118"]=19,["2708541137_2512829956"]=186,["2141168204_4045050695"]=186,["489583011_2958392814"]=187,["1596808295_1620639959"]=187,["1247972505_1707445569"]=187,["606224269_430334692"]=187,["3001484354_528663509"]=187,["4256306435_1566014410"]=187,["445310749_2336612617"]=187,["88004340_602347908"]=187,["3991648768_3486850549"]=187,["2341692548_124876709"]=188,["2526047383_4217037782"]=188,["1083735773_2805782268"]=188,["3596436754_2702735309"]=188,["2567459923_3821916114"]=188,["3909082154_2083006327"]=188,["2167377172_1630248722"]=188,["3962295465_1097417014"]=188,["558885754_1480091690"]=188,["3336597489_2832950718"]=188,["2963724004_624302329"]=189,["2937251597_2375344244"]=189,["464548940_2986747088"]=189,["2059707571_604291290"]=189,["2641043512_3571961166"]=189,["3978363388_1858210067"]=189,["2232654362_1011124082"]=189,["3379955916_94245787"]=189,["20451727_1647833451"]=190,["4116745319_2037374001"]=190,["1958574571_2878271819"]=190,["1871494383_4197792775"]=190,["4108899989_695873672"]=190,["3304695143_4210201837"]=190,["1195520746_586235589"]=191,["1492517635_2320746056"]=191,["2955112439_1717682745"]=191,["3318859400_1561835784"]=191,["400694286_3625791967"]=192,["2268130376_3448603540"]=192,["2405042479_26102800"]=192,["2710682682_1421889809"]=192,["1975042572_3537365744"]=192,["4877171_3919679937"]=192,["3282769949_3048595817"]=192,["3472381870_1169375400"]=193,["2481788445_352026570"]=193,["860226554_2485024422"]=193,["3572074353_1694333746"]=193,["679452469_2830306777"]=194,["112470560_4261220568"]=194,["3629811389_2569092507"]=194,["424406892_4033739487"]=153,["2957651345_1257675469"]=153,["646911582_1288846332"]=153,["2617136872_1967960409"]=153,["2714502873_66190354"]=195,["4242098026_1387905904"]=195,["3524457087_133684849"]=195,["649868141_3135873957"]=196,["996449956_3199800700"]=196,["3476816716_2783000614"]=196,["1509505155_2747635991"]=196,["170120664_1669685012"]=196,["690294758_2481519306"]=196,["2882552609_3576851867"]=196,["3887327057_4033402205"]=135,["3267758712_1923644476"]=197,["575572890_2492199556"]=197,["922835812_2446819090"]=197,["3239928587_3271197461"]=197,["2370282270_1571794444"]=197,["3256005215_528094739"]=197,["1473470323_3147369677"]=198,["3747663551_274657636"]=198,["2575225493_648426339"]=198,["1200651784_1115299360"]=198,["1299761699_3551299485"]=198,["1940324157_610282173"]=198,["2483459639_2664103863"]=198,["2868750334_3729749791"]=199,["384339316_4018656311"]=199,["653917830_1007644754"]=199,["1679166593_357152258"]=199,["405828061_3614474712"]=199,["4162946464_3660176554"]=199,["3256182764_3019031448"]=199,["1612170695_2369936272"]=199,["3897699656_311692565"]=199,["4126237948_4106191147"]=200,["27916564_4024937585"]=200,["3581970210_1777342352"]=200,["26249731_181186315"]=200,["1062173613_3614229936"]=200,["3913771495_2332749978"]=200,["2922810682_2377100466"]=200,["3935946193_2521961664"]=200,["3430135089_3765224251"]=200,["2721252901_2618240158"]=200,["3748147977_4163276333"]=201,["2329495553_3640525901"]=201,["1590248736_3150101718"]=201,["431530493_3177701630"]=201,["2012746473_3238268763"]=201,["185223655_82286460"]=201,["348026894_2890231793"]=201,["4234876154_1081568128"]=201,["1814237114_3076350800"]=37,["594943739_4119386959"]=37,["1710049761_1458634409"]=37,["2052683784_4266788388"]=37,["4168054778_3298274034"]=202,["3601122031_2446964723"]=202,["1358322629_3931665986"]=202,["2229688036_2305085145"]=202,["3512151532_2847687865"]=202,["310419471_3601410735"]=54,["2219154368_3498937246"]=54,["3986155728_20050518"]=54,["171469915_4057137090"]=54,["327085971_521269877"]=203,["765516429_3906821973"]=203,["17830957_1898121479"]=204,["3618536087_124668873"]=204,["517804474_564917807"]=204,["671228098_4015034159"]=205,["1847344360_3651685672"]=205,["2314626779_3767119341"]=206,["1711402996_605487979"]=206,["3270671293_1026962079"]=206,["1650028122_3184737267"]=206,["570454344_2835713244"]=101,["816588793_1043916752"]=101,["3996147867_2790080714"]=207,["3237729678_4077084107"]=207,["2096037636_3268148963"]=207,["356429370_3754444422"]=207,["110689123_661021881"]=207,["3067513746_2470178880"]=207,["1748510479_4159167747"]=207,["108565531_2340696742"]=207,["2635923041_1489714729"]=207,["3528060704_438208054"]=207,["2900108642_645814810"]=208,["3265042038_1511896511"]=208,["2122956028_1809127063"]=208,["760435111_2878722196"]=208,["1079445530_2346127024"]=208,["251795803_3372398255"]=208,["2579964564_3475380126"]=208,["3071055745_2590509727"]=208,["1372310523_1042500481"]=209,["513727162_2096559006"]=209,["2287722869_2060604079"]=209,["2599925700_3991878051"]=209,["1406107193_1023936413"]=209,["704981565_1729855004"]=209,["394325937_1152359370"]=209,["2267111694_3407766862"]=209,["270824521_1259239679"]=210,["129641097_529421436"]=210,["3549648063_2577002397"]=210,["667666775_2193736391"]=210,["2711179389_4181721974"]=210,["1597546177_3505622673"]=210,["1692371372_681715833"]=210,["1422850654_4213869596"]=210,["2463936718_2624268076"]=41,["1054784527_3266985120"]=41,["2391854334_1994893401"]=41,["711153847_1875286445"]=41,["43078060_1010596414"]=41,["4141904554_3994849520"]=41,["3833653141_4130688556"]=211,["3663664699_731194519"]=211,["674177033_1239590366"]=211,["2217553096_389267026"]=211,["2925840709_3737267843"]=211,["2602526533_2299030398"]=212,["2091967438_2045470442"]=212,["358781150_2824281890"]=212,["1781255722_1849588861"]=212,["2570694169_866243812"]=212,["1107671253_1458776346"]=212,["742722497_714131135"]=212,["2046062793_172510431"]=212}
+list={"Vienna Game: Falkbeer Variation","Benko Gambit","Scotch Gambit","Modern Defence","Sicilian Defence: Alapin Variation","Queen's Gambit Declined: Orthodox Defence","Caro-Kann: Classical, Bronstein-Larsen","Italian Game: Two Knights, Fried Liver","Caro-Kann Defence: Two Knights Attack","Sicilian Defence: Moscow Variation","Reti Opening: Reti Gambit","Petrov's Defence: Classical Attack","Centre Game","Italian Game: Evans Gambit","Caro-Kann: Martian Gambit, Qh5+ trap","Scandinavian Defence: Modern Variation","French Defence: Tarrasch Variation","London System","Sicilian: Grand Prix Attack","Vienna Gambit","Ruy Lopez: Exchange Variation","Sicilian: Najdorf, Opocensky","Bishop's Opening","Caro-Kann Defence: Panov-Botvinnik Attack","Queen's Indian Defence","Semi-Slav Defence: Botvinnik Variation","Sicilian Defence: Accelerated Dragon","Pirc Defence: 150 Attack","Ruy Lopez: Marshall Attack","Philidor Defence: Hanham Variation","Scandinavian Defence: Main Line","Queen's Gambit Declined: Tarrasch Defence","French Defence: Exchange Variation","Sicilian: Dragon, Yugoslav Attack","Sicilian Defence: Sveshnikov Variation","Falkbeer Counter Gambit","Queen's Gambit Accepted: Classical","Italian Game: Two Knights, Traxler-line","Caro-Kann: Alien Gambit declined with ...e6","Sicilian Defence: Smith-Morra Gambit","English Opening: Four Knights","Caro-Kann Defence: Exchange Variation","French: Winawer, Poisoned Pawn","Ruy Lopez: Closed","French Defence: Classical Variation","Caro-Kann Defence: Advance Variation","Colle System","Ruy Lopez: Closed, Chigorin","Ruy Lopez: Berlin, Rio de Janeiro","French Defence: Advance Variation","Caro-Kann Defence: Classical Variation","King's Gambit Accepted","Caro-Kann: Martian Gambit, Ne6 sacrifice","Catalan Opening: Open Defence","Four Knights Game: Scotch Variation","Sicilian Defence: Kan Variation","Ruy Lopez: Schliemann Defence","Nimzo-Indian Defence: Rubinstein System","French Defence","Nimzo-Larsen Attack","Caro-Kann Defence: Fantasy Variation","Slav Defence: Czech Variation","Ruy Lopez: Open","Reti Opening","Italian Game: Two Knights Defence","Italian Game: Two Knights, Max Lange","Ruy Lopez: Morphy Defence","Four Knights Game: Spanish Variation","Nimzo-Indian Defence: Samisch Variation","Semi-Slav Defence: Meran Variation","Alekhine's Defence: Modern Variation","English Opening: King's English","Trompowsky Attack","Sicilian Defence: Closed","Queen's Gambit Accepted","Scotch Game: Mieses Variation","Sicilian: Accelerated Dragon, Maroczy Bind","Caro-Kann: Alien Gambit, 7...Kg8","Richter-Veresov Attack","Ruy Lopez: Breyer Variation","Bird Opening","Gruenfeld Defence: Exchange Variation","Sicilian Defence: Scheveningen Variation","Nimzowitsch Defence","Caro-Kann: Martian Gambit declined with ...e6","Nimzo-Indian Defence: Classical Variation","Gruenfeld Defence: Russian System","Sicilian: Richter-Rauzer","Ruy Lopez: Classical Defence","Sicilian Defence: Taimanov Variation","Ruy Lopez: Steinitz Defence","Torre Attack","Scotch Game: Classical Variation","English Opening: Reversed Sicilian","Sicilian: Najdorf, Poisoned Pawn setup","King's Gambit: Muzio Gambit","King's Pawn Game","Queen's Gambit Declined: Exchange Variation","Sicilian: Najdorf, English Attack","Petrov's Defence: Cochrane Gambit","Budapest Gambit","Four Knights Game","Italian Game","Queen's Gambit Declined","Danish Gambit","Pirc Defence: Classical Variation","King's Indian Defence: Fianchetto Variation","Sicilian Defence: Najdorf Variation","Vienna Game","Pirc Defence","Caro-Kann: Advance, Short Variation","Sicilian Defence: Open","Indian Defence","Bogo-Indian Defence","King's Gambit: Kieseritzky Gambit","King's Gambit","Caro-Kann: Alien Gambit, Nxf7 sacrifice","French Defence: Winawer Variation","Caro-Kann Defence: Karpov Variation","King's Gambit Declined: Classical","Caro-Kann Defence","Sicilian Defence: Dragon Variation","King's Indian Defence: Classical Variation","Italian Game: Giuoco Pianissimo","King's Indian Defence","Alekhine's Defence","Dutch Defence: Stonewall Variation","English Opening: Symmetrical Variation","King's Indian Defence: Four Pawns Attack","Sicilian Defence: Nimzowitsch-Rossolimo Attack","Ruy Lopez: Berlin, Anti-Berlin","Benoni Defence: Modern Variation","Petrov's Defence","Ruy Lopez: Berlin Defence","Pirc Defence: Austrian Attack","Old Indian Defence","Slav Defence","Catalan Opening","Ponziani Opening","Dutch Defence","King's Indian Attack","Sicilian Defence","Gruenfeld Defence","King's Indian Defence: Saemisch Variation","Scotch Game","Dutch Defence: Leningrad Variation","English Opening","Queen's Gambit","King's Knight Opening","Ruy Lopez","Scandinavian Defence","Nimzo-Indian Defence","Caro-Kann: Martian Gambit","Philidor Defence","Caro-Kann: Alien Gambit","Italian Game: Giuoco Piano","Open Game","Queen's Pawn Game","Closed Game","Ruy Lopez: Closed, Zaitsev System","Ruy Lopez: Closed, Karpov-Smyslov","Ruy Lopez: Anti-Marshall 8.a4","Ruy Lopez: Arkhangelsk Defence","Ruy Lopez: Berlin Wall","Ruy Lopez: Anti-Berlin 4.d3","Ruy Lopez: Open Defence, Howell Attack","Ruy Lopez: Schliemann Gambit","Italian Game: Giuoco Piano Mainline","Italian Game: Evans Gambit Accepted","Italian Game: Traxler Counterattack","Petrov's Defence: Modern Steinitz","Petrov's Defence: Stafford Gambit","Vienna Gambit: Mainline","King's Gambit: Kieseritzky","King's Gambit: Bishop's Gambit","Halloween Gambit","Sicilian: Najdorf, 6.Bg5 Mainline","Sicilian: Najdorf, 6.Bc4 Fischer-Sozin","Sicilian: Sveshnikov Variation","Sicilian: Kalashnikov Variation","Sicilian: Taimanov Variation","Sicilian: Kan Variation","Sicilian: Accelerated Dragon, Maroczy","Sicilian: Alapin Variation","Sicilian: Moscow Variation","French Defence: Winawer Mainline","French Defence: Classical Steinitz","French Defence: Tarrasch Closed","French Defence: Advance Milner-Barry","Caro-Kann: Karpov Variation","Caro-Kann: Advance Short System","Caro-Kann: Advance Tal Variation","Caro-Kann: Fantasy Variation","Caro-Kann: Alien Gambit Mainline","Scandinavian: 3...Qa5 Mainline","Scandinavian: 3...Qd6","Alekhine's Defence: Four Pawns Attack","Queen's Gambit Declined: Orthodox","Queen's Gambit Declined: Exchange","Queen's Gambit Declined: Ragozin","Queen's Gambit Declined: Vienna","Slav Defence: Mainline 6.Ne5","Nimzo-Indian: Rubinstein 4.e3","Grunfeld Defence: Exchange Mainline","King's Indian: Saemisch Variation","King's Indian: Fianchetto Variation","London System: Classical","Jobava London System","Englund Gambit","Blackmar-Diemer Gambit","English Opening: Symmetrical Hedge","Reti Opening: King's Indian Attack","Sicilian: Wing Gambit","Sicilian: Sveshnikov Mainline","Sicilian: Najdorf English Attack","Sicilian: Dragon Yugoslav 9.Bc4","Sicilian: Smith-Morra Gambit","Sicilian: Alapin 2.c3 Nf6","Sicilian: Rossolimo 3.Bb5","Sicilian: Moscow 3.Bb5+","Italian: Evans Gambit Accepted","Italian: Fried Liver Attack","Italian: Polerio Defence","Italian: Traxler Counterattack","Italian: Two Knights Ulvestad","Italian: Jerome Gambit","Scotch Gambit: Mainline","Scotch Game: Goering Gambit","Petrov: Stafford Gambit","Petrov: Cochrane Gambit","Bishop's Opening: Urusov Gambit","Four Knights: Halloween Gambit","King's Gambit: Falkbeer Countergambit","Danish Gambit Accepted","Elephant Gambit","Latvian Gambit","French: Winawer Poisoned Pawn","French: Advance Milner-Barry Gambit","French: Wing Gambit","Caro-Kann: Panov Attack","Scandinavian: Icelandic Gambit","Scandinavian: Blackburne-Kloosterboer","Englund Gambit: Mainline","Albin Countergambit","Benko Gambit Accepted","Slav Defence: Marshall Gambit","Semi-Slav: Botvinnik Variation","Catalan Opening: Open","Nimzo-Indian: Samisch 4.a3","Grunfeld: Exchange","King's Indian: Four Pawns Attack","King's Indian: Mar del Plata","Dutch: Leningrad","English: Reversed Sicilian","English: Botvinnik System","Reti Gambit","Bird's Opening: From's Gambit"},
+at={["2764148308_878960369"]=1,["3403392197_1982343012"]=1,["3650748328_738008926"]=2,["3932144020_1606704354"]=3,["2988707716_1229347758"]=4,["699869372_1488524140"]=5,["3028676344_570925301"]=6,["2530367402_1489522329"]=7,["3305824193_1084532664"]=8,["1554475048_2246324185"]=9,["383142334_601698190"]=10,["3994686858_969635903"]=11,["1890578094_574057075"]=12,["4247475671_1705917951"]=13,["2995402786_1145986629"]=14,["387477184_1120671648"]=15,["3836169339_2821551887"]=16,["3855865744_2064816128"]=17,["932856144_2311040904"]=18,["3027739608_1100806174"]=19,["2009969739_3922864585"]=14,["2644735585_2659898646"]=20,["143199881_39812741"]=21,["1038618714_3280648907"]=22,["401912385_3055976831"]=23,["1745619183_3408007303"]=24,["614354094_1282719563"]=25,["3726609563_3725824253"]=26,["829313241_2513740035"]=27,["3875496916_1513698390"]=17,["2787087532_3318604745"]=28,["1461824584_935018140"]=29,["719152549_1264145585"]=25,["4138233814_2433260959"]=30,["2329290930_3083445522"]=31,["3894041467_3453498081"]=32,["2540095318_3188208272"]=19,["541556865_3668893162"]=33,["53293052_2089643573"]=34,["1700689324_3600788345"]=35,["2470842476_2017239529"]=32,["1332254654_4000339793"]=36,["1742594032_1482001857"]=37,["583588607_192143540"]=38,["566006635_3387226851"]=2,["414381912_2372098804"]=39,["1643239533_91682675"]=3,["2026131472_2852325139"]=40,["715093648_1307542134"]=41,["294341240_1615508826"]=17,["3142500296_4198939635"]=42,["1037784602_3021967190"]=43,["1966156715_1489506985"]=44,["1508886111_2242555757"]=45,["2263065702_3213670257"]=22,["2692399348_4108559366"]=46,["3058733259_763232015"]=38,["2215285042_331087524"]=47,["295095992_3228891544"]=48,["2657070559_392920461"]=49,["1175355931_1610124957"]=50,["896623973_577042667"]=51,["598085746_3568055398"]=52,["2269257780_2883384150"]=6,["2383859979_3536124176"]=53,["429135993_3388330932"]=54,["699942380_29325486"]=36,["653133675_643930410"]=55,["3897339941_3075329825"]=10,["1228276241_2818094027"]=37,["2606450461_2225817313"]=56,["2326852144_169980203"]=57,["1069975193_229634931"]=58,["3226991920_3251485640"]=21,["467170534_3184752324"]=59,["483037430_2488960028"]=55,["3379606001_915485846"]=60,["2344005878_3903036002"]=26,["862917209_4121887659"]=13,["2027264077_2958551491"]=30,["2103990420_3106313865"]=8,["1373586636_2442499471"]=52,["871595122_3554630604"]=61,["1757585310_1561920198"]=62,["2079474030_1210878113"]=17,["88032469_1494733543"]=30,["4119111957_1952518534"]=6,["3551888371_447844566"]=63,["3465058631_1772283255"]=64,["1163715901_3869118912"]=65,["2806991418_2400029438"]=32,["2029345620_2691293691"]=18,["2456776457_2386585870"]=66,["1775551159_3251180726"]=67,["1103114120_3255877520"]=68,["3666345467_2183750535"]=25,["1083238899_3900326820"]=69,["858057322_1666602654"]=19,["797684098_1858107071"]=70,["3734804503_4267017688"]=71,["1704989525_2660931248"]=24,["884616807_1604857180"]=72,["111936151_1495964904"]=73,["3672114653_2434979568"]=43,["1185956272_2655697043"]=26,["1535189885_2184785354"]=67,["3994705864_427993625"]=74,["629864490_729753805"]=75,["3574630371_2021402549"]=48,["1462840330_616234770"]=54,["2618167085_3768302296"]=2,["2476645128_1594414487"]=70,["1242483029_4154472487"]=76,["503094944_1261694772"]=43,["2602461404_2529015838"]=24,["639183715_1843139065"]=77,["438448434_3700406576"]=5,["3554611104_2001322005"]=78,["2549951040_1678987354"]=7,["1704675504_2636419126"]=46,["4073570227_3796130030"]=3,["398713773_494450870"]=79,["2588251810_984194986"]=80,["3687270841_1828612321"]=81,["1665976543_2965236596"]=14,["3341784484_2264588873"]=23,["2566300772_3275377017"]=12,["2958876865_2766015107"]=82,["1966216710_3383456287"]=6,["901576427_3344541755"]=83,["2661456336_2122783900"]=38,["1954534204_1293586992"]=84,["743622232_3886448276"]=85,["3416599755_2847080821"]=45,["2447209771_3497613431"]=31,["975821802_734524224"]=86,["2139161708_3197753002"]=51,["883380271_184103102"]=17,["3520226754_807863703"]=75,["143234367_2145611048"]=63,["3076108724_2894156131"]=71,["2734241656_114875155"]=5,["1873164116_2161155506"]=83,["527974280_162482764"]=57,["2523200420_723491500"]=87,["891272976_2638615470"]=58,["3641096674_3378848031"]=16,["3297407814_3602657495"]=5,["3573127945_344051813"]=73,["2948717619_481899536"]=88,["3617281393_462444171"]=18,["395942743_3130936558"]=14,["2969427683_1863767315"]=89,["1760342403_625570637"]=73,["3426615939_2174939700"]=90,["3822713847_1212793124"]=91,["1803898132_2261920999"]=92,["3919386614_656259751"]=37,["3948080526_1787668767"]=91,["633951351_3887188308"]=55,["469145827_3585674838"]=93,["2238434329_1643831245"]=30,["3160034655_1271604039"]=94,["1269928575_1178050176"]=15,["4236035497_4260572781"]=26,["2039338638_2832372512"]=35,["1587121158_2352351946"]=57,["3884082111_3578732261"]=32,["4049834942_3784725684"]=95,["1137834240_3804833912"]=66,["2133496676_2240199975"]=96,["3181594810_1110982368"]=57,["3408859915_8557100"]=11,["1455639289_3423785943"]=58,["684420154_3972914460"]=97,["2267961938_3236147296"]=50,["2858601199_2497002864"]=63,["2402235114_1195019315"]=17,["2305462975_3164535553"]=98,["792556611_3072313273"]=99,["3257072904_771082985"]=100,["1295364472_2554548821"]=37,["1296067649_1506142341"]=45,["658790447_612118511"]=40,["221487568_1480210388"]=3,["2559900928_3786091994"]=57,["975412766_1978607406"]=43,["848421164_3627591862"]=101,["631516469_2690218932"]=31,["350661959_3901460960"]=46,["4129886078_789722941"]=101,["940702142_3823206285"]=102,["1165319123_803657300"]=103,["1274245267_2579582467"]=72,["3963488605_2409776439"]=5,["1533653089_3251731635"]=90,["1843800864_3100480321"]=104,["3701143054_3375731523"]=105,["633395710_3776960161"]=30,["1345860765_2212251336"]=17,["2546856114_313470911"]=35,["2844045951_3332570842"]=106,["2901765106_820923863"]=66,["1290021786_4218873201"]=107,["2796262303_1339762579"]=108,["3012321721_3369112292"]=95,["620637535_3420586837"]=55,["3913564067_3099424667"]=51,["444548174_2888391573"]=66,["366563032_3158854649"]=109,["242691836_2662579752"]=58,["3342656789_676557722"]=110,["2783350703_4135182694"]=37,["1244383243_1451000414"]=111,["4187595252_2035262407"]=76,["1452770549_1730644433"]=90,["230252057_3912747428"]=29,["1556166185_981552715"]=84,["1974181536_3381407359"]=101,["1037431278_4276515674"]=112,["2713773920_414943030"]=73,["3076256110_3887918965"]=86,["1175289867_933231277"]=49,["2499421971_3541945599"]=113,["451397213_2813263403"]=78,["336543281_2330303861"]=16,["2941571017_3809699711"]=41,["3859681981_2943201969"]=114,["1696967646_3684597201"]=115,["3627342620_699935831"]=70,["1759584392_3538999536"]=88,["3617797380_2440977701"]=96,["3569344528_1057193358"]=116,["1905183658_3078628663"]=45,["3572465621_1504545215"]=26,["751841937_2059599312"]=9,["824909897_4050088408"]=8,["503612476_1592470749"]=99,["1926630054_3285254023"]=117,["1637868470_549766402"]=55,["3723169625_1007573625"]=55,["2656791352_2495497830"]=51,["1664376627_4070252570"]=104,["3176476189_172411030"]=62,["1055899996_507536894"]=118,["1131725050_3054912687"]=8,["3207812307_1619173095"]=71,["2669409696_3563006871"]=112,["487022551_692408713"]=115,["2366013103_413419270"]=119,["1399617849_1429066908"]=68,["3303043550_2443264723"]=18,["4095454857_3096642540"]=42,["3879053413_354225753"]=15,["1149635856_565034946"]=61,["1912778573_3666381752"]=120,["2396428288_3875564427"]=17,["2440675002_1937444941"]=29,["3567070473_1455064951"]=62,["1930288601_3731204546"]=121,["4069201443_2577989252"]=56,["3388874096_1079186264"]=15,["2981964649_2396004641"]=122,["1355822682_2507208631"]=58,["716171560_651878221"]=25,["2918822772_3916999007"]=101,["1483395251_1307213869"]=20,["1755135029_744787128"]=123,["662831004_373032709"]=55,["2539980411_3269838958"]=23,["428705941_3144738714"]=124,["4197053141_1242901868"]=76,["2471063607_347479184"]=41,["1733487666_1614977624"]=44,["3060797548_1002733586"]=107,["3122719190_1146433851"]=15,["193422607_66594076"]=49,["1842017842_1385781556"]=24,["2960779443_546705028"]=86,["4277888928_3555392071"]=48,["285731677_1642827787"]=30,["209054191_2554492971"]=125,["1856101152_3984312706"]=7,["3890295189_4222476028"]=85,["1451473111_313543547"]=38,["3050623568_3695605375"]=64,["4205310258_2495077682"]=11,["4098917676_2052824470"]=125,["3290647750_448829819"]=69,["401601338_3633330238"]=71,["1124731779_1295465854"]=17,["3427361878_4172894935"]=102,["2065421292_766261439"]=83,["1433062973_2566939915"]=100,["3743654643_3301932781"]=126,["892220082_2625202894"]=58,["1035503799_3110183648"]=127,["2953658622_440603159"]=15,["3446858030_3149551909"]=25,["583855510_1353725705"]=3,["1429071704_3507807451"]=70,["3191430669_720251601"]=58,["2109884936_2766756201"]=128,["2033621088_3982713565"]=51,["1806976197_2260614963"]=129,["992889991_2774822616"]=51,["2097009758_146316229"]=111,["3645436577_613061839"]=50,["1663164618_3089720726"]=33,["195942228_2577854743"]=105,["403256009_4098994625"]=50,["2917439824_3877519575"]=128,["3500085894_1798748097"]=105,["2180683932_2412203240"]=35,["2854234228_1257309059"]=130,["1239839175_2080675624"]=68,["975316267_2926065512"]=12,["1584851663_3871744088"]=40,["1439950506_164689673"]=35,["2596708996_2622929967"]=44,["1639805275_1029219472"]=6,["1988243496_543302923"]=39,["541264184_1843468490"]=131,["4226576505_3381541768"]=36,["3923895959_1935601102"]=74,["3615956343_2970946307"]=29,["415259277_1638898661"]=20,["1460187493_1705119511"]=37,["1928331501_794733307"]=29,["780450297_2395169188"]=132,["680147524_2543008005"]=85,["1975332879_2754315249"]=14,["3018904586_2269763314"]=83,["564414734_3091100876"]=67,["1286362015_489017072"]=92,["871502089_1269970400"]=35,["70539312_1769073289"]=104,["3995699140_83655980"]=32,["4102537171_1824920525"]=16,["2348534932_3209658784"]=9,["1540214859_3646739849"]=96,["4195712532_4012722975"]=84,["2457650856_1603386492"]=92,["2094683841_4132427200"]=130,["74220687_190378193"]=79,["545391177_2041141164"]=58,["239111981_3942727455"]=5,["270270436_2467187447"]=5,["1876490418_1763613301"]=22,["875328328_4074824490"]=78,["3486224055_2109408921"]=5,["576831495_1447332823"]=112,["1567304802_604598833"]=130,["3890732443_2529346961"]=133,["1287370793_1282292534"]=96,["1710787021_3974325773"]=70,["1273882536_336271524"]=6,["4126936459_4259815949"]=20,["1527795581_218564162"]=105,["44550942_2202708348"]=87,["4071442464_780524404"]=81,["2053147514_183509341"]=134,["119033572_3596482886"]=31,["2994619542_662406624"]=13,["2037713137_3573800004"]=100,["357671744_101697628"]=21,["1129085005_1156739983"]=23,["1562704379_2170873398"]=41,["426643220_3373304082"]=50,["4073746784_1669197022"]=132,["2070980779_2732199097"]=37,["3880152175_1941485642"]=13,["3671122500_362291208"]=22,["1748355020_3377060586"]=81,["1089478713_3658705410"]=135,["3193568943_2953286473"]=110,["3679417110_2425919872"]=120,["4122319670_2629596095"]=24,["69410211_2508096360"]=26,["4204028796_2843793441"]=32,["969319238_1483515825"]=93,["4063480439_3838875369"]=63,["2806920557_1570182684"]=136,["3674825903_67310401"]=131,["1215707678_1770130692"]=63,["500872505_617324647"]=21,["1446619803_238395118"]=132,["1566578436_2945949764"]=45,["2636434883_2533973549"]=137,["1574143659_2379805992"]=4,["2438835551_3124607908"]=138,["4274443574_2824923078"]=20,["2219256779_1190203860"]=72,["3039263490_312857089"]=69,["980486394_1990651117"]=87,["3542449381_3951408537"]=58,["2092035159_1717482890"]=24,["1440784683_2038028521"]=21,["2380535508_3907827755"]=81,["4270150132_3284438665"]=112,["404497482_238053888"]=124,["1262051440_2178756235"]=24,["3485341899_2554899864"]=124,["3852145122_1933923345"]=12,["3843921247_2709360132"]=54,["1351362020_1378431100"]=139,["4107142094_2722949941"]=20,["1156536892_1522086120"]=25,["2692940012_3544380611"]=140,["158726636_2135718856"]=18,["3857554377_2215018723"]=82,["948161529_2120592359"]=126,["3304124008_4270709814"]=105,["1606126895_3989913120"]=82,["409474084_1199551250"]=138,["2862662346_3988958582"]=18,["2559175764_90498165"]=69,["1812412823_3984989613"]=4,["2234632388_957074640"]=98,["3082040173_183040929"]=1,["4148568897_1458389014"]=17,["2991531424_2308625789"]=21,["2449118928_2805866304"]=29,["2631003691_2207189633"]=38,["2150742225_1381215172"]=132,["3956548677_2227883659"]=123,["3566848565_1446807450"]=66,["2248670335_1217148891"]=29,["1468498599_1572149390"]=44,["206463857_3290713921"]=48,["1836532583_644340906"]=12,["447811269_1449123153"]=19,["683217186_1496832492"]=31,["1046415114_159064821"]=40,["1775913466_1011230856"]=76,["429284280_2395433928"]=58,["3467307140_3841854073"]=127,["2629064551_3712955691"]=83,["2440902198_3234222219"]=115,["704681465_793419110"]=74,["2503832223_1455385128"]=6,["2062764768_1715938775"]=15,["3970555441_983377222"]=14,["3723997273_1416376647"]=19,["834971824_1049469433"]=18,["619555341_2753829307"]=107,["375256893_3220860768"]=49,["4159187028_2931357061"]=72,["1445147092_858559192"]=96,["1202084005_451240316"]=72,["2873202746_2425624377"]=99,["1822996143_902830513"]=70,["2155531639_3814486589"]=38,["2989010722_1583031364"]=88,["1206275195_1128530607"]=56,["2526021174_1552363197"]=141,["1135372949_288034986"]=9,["4099988748_400848748"]=60,["2319641477_829825948"]=85,["3793231902_627700083"]=23,["2705612914_2215439415"]=28,["1080889045_3612090318"]=131,["3027335381_4128848224"]=69,["320795015_1759548688"]=13,["305035850_1905118169"]=51,["29989093_1752240239"]=55,["1128643821_1876211361"]=104,["297685196_2941263615"]=76,["1973552500_2493473202"]=112,["3075985176_2552881154"]=74,["2469040346_3876042754"]=117,["1833991438_1019216566"]=56,["1139785424_847871370"]=89,["416541380_3571472417"]=53,["3193139259_3671816753"]=2,["1394549097_1366885616"]=50,["2984907375_2270624828"]=52,["1938522340_1903633615"]=33,["1870644467_1809583971"]=42,["1304106476_3486961551"]=24,["1372457208_2331595408"]=70,["276157135_4020280569"]=16,["828103203_166492844"]=82,["294905471_3336186609"]=37,["2459649576_2979617767"]=43,["3754499040_1780077306"]=90,["3072139525_1955372027"]=104,["4250665519_3726788803"]=74,["151945299_4187297521"]=9,["3484712983_2843719244"]=131,["1183571758_2427335353"]=142,["358759224_312956282"]=3,["1757277365_1884283424"]=23,["3998564817_2340888102"]=44,["992211330_3881955947"]=15,["1395020414_3025274762"]=118,["558417065_40038567"]=12,["928399271_3841349942"]=7,["3160560832_700438557"]=96,["3146004789_2834459620"]=117,["3725052926_3363508226"]=26,["1054257739_4218119812"]=118,["1175005835_139927495"]=62,["258346272_378479201"]=120,["3389496034_304287663"]=40,["1671763385_3814257456"]=47,["1850243705_1105868218"]=50,["1775076292_4011363550"]=36,["2254445366_634760981"]=91,["4155089628_3183093637"]=49,["1034014282_2306409406"]=51,["2950282901_2573271184"]=67,["681362784_3055759992"]=106,["692214869_1003580177"]=143,["1208144055_1351814685"]=94,["4071663821_310777913"]=29,["2675115186_54678336"]=99,["4089624643_1033621222"]=54,["2270282629_1527168693"]=34,["2926601992_4038590016"]=49,["759317006_3312820591"]=55,["1033480285_450072212"]=51,["2426559054_2794782939"]=77,["2015817484_488669199"]=7,["3972932762_603153972"]=105,["2198106138_2917262777"]=139,["339517728_2198127788"]=90,["74565217_2869100511"]=41,["183190868_712997620"]=20,["3881353447_399488997"]=87,["958718542_147025912"]=98,["1062117749_2272193637"]=13,["2612573951_562371020"]=91,["3976876427_1079451862"]=24,["3591513296_3280330516"]=140,["3049162126_3303118377"]=40,["268406726_1054943333"]=28,["3846388178_3445499182"]=66,["2658824702_3640582748"]=93,["3633042602_3787878661"]=89,["2993935348_3383478706"]=12,["1585626948_606946769"]=10,["1624765072_1311901586"]=58,["4093009758_1001253200"]=144,["1216026572_2060636973"]=115,["2620108417_3599021564"]=94,["4035854735_793249744"]=114,["2399195524_859011228"]=13,["2595330649_2527541796"]=14,["3693649191_1041188545"]=105,["4056821427_3071460191"]=73,["3522497785_2099809612"]=21,["2565967731_2330510460"]=114,["1468284450_3628258882"]=98,["532884045_735860232"]=9,["110033702_3835735475"]=38,["3573587226_315914027"]=112,["1109319928_1580486904"]=120,["2647592945_4195560649"]=134,["95991721_2063491055"]=145,["1707006974_1726601054"]=129,["490465271_1499714997"]=32,["324169968_4106720406"]=93,["2509064341_2942381466"]=51,["2173679549_2558372897"]=105,["1830413984_1752434310"]=130,["818581760_1069461205"]=12,["3964077131_2499946412"]=60,["657402272_2171755789"]=52,["3082656310_2609926443"]=62,["2398760837_2857871872"]=51,["4159417701_3400451206"]=124,["3028510911_3943197397"]=14,["1775503098_3362618783"]=115,["3510835134_3307553508"]=66,["107530429_4036200258"]=77,["3169368702_3745700365"]=35,["1466138304_802631997"]=15,["1835681309_2425843177"]=31,["2870357585_3042647775"]=135,["2192264654_2303586471"]=37,["163607839_3943777134"]=92,["20524619_3137067603"]=17,["2001272735_2145276802"]=114,["2620292763_744217541"]=20,["1499532465_1712654730"]=28,["1603166620_3825770498"]=86,["1423678724_3357202841"]=140,["3527521931_1988377763"]=77,["2438136124_3756771654"]=74,["3897605644_230259012"]=16,["913916493_3626846197"]=39,["1030152554_3358713903"]=118,["756357554_1245760195"]=101,["2675540883_1316828886"]=111,["17235260_176381932"]=86,["3326638044_3737248549"]=146,["3310629940_964701821"]=43,["944938165_323298231"]=111,["305863001_1393572849"]=17,["3522363818_2298818665"]=6,["1017833421_1782418276"]=17,["3359960609_3852236993"]=144,["1292811863_3259397525"]=5,["491200994_3591943871"]=44,["3800453381_1014648726"]=131,["4289962177_4275267476"]=124,["1103596304_2753542914"]=36,["3407642949_1035310911"]=32,["3498032990_3575250452"]=5,["362470405_2370910728"]=68,["2626441103_3133735697"]=87,["2715942436_1518540790"]=125,["3036428688_1242181271"]=101,["2010576684_2404865301"]=99,["1065637214_282474217"]=144,["2338724392_1279588633"]=18,["2123479537_2086148582"]=18,["2196968238_4064464837"]=39,["2481209156_2509905154"]=46,["958678575_2380145983"]=71,["283498602_3606150750"]=127,["2578890780_1998157830"]=136,["2062149546_2240548900"]=83,["3946182469_4000499915"]=76,["1374334571_2162049912"]=23,["2890014916_3808446921"]=8,["2968987261_3542949953"]=79,["4052243882_2626711220"]=36,["216847963_1389909064"]=123,["3825448048_3274857462"]=135,["4117991882_1847123855"]=98,["3346634692_1168952708"]=9,["2037902673_527198431"]=86,["3063932092_184579768"]=15,["233146950_688887312"]=139,["616797138_2173102414"]=8,["3749278665_3506782825"]=7,["3978868815_3188035263"]=134,["3122950021_3444464015"]=88,["2314530015_2576341992"]=99,["3463251708_3101984005"]=22,["4185907634_2893922774"]=16,["3416669371_2316963523"]=37,["1970125150_2323978205"]=18,["3974347732_3904353560"]=98,["2616678495_1869382657"]=11,["1435122498_1319908435"]=46,["1363325487_3891094572"]=30,["1451612535_1489157090"]=34,["175457415_4267395925"]=47,["145124433_1621751335"]=54,["2518505117_2769549242"]=79,["754231753_2155311311"]=92,["1484207352_1675958796"]=60,["3407487778_1622849341"]=107,["3089341225_2744979402"]=82,["103063503_779849985"]=60,["3494831329_2525664136"]=112,["3777957362_314112762"]=60,["888020167_430336252"]=29,["2645593138_182963977"]=60,["1969593211_123312062"]=60,["3930717995_1613908573"]=25,["1573056238_66777793"]=18,["3786147379_1277199942"]=60,["1883834961_1902336208"]=10,["3819218368_2492422030"]=81,["29304851_1931113453"]=81,["3859852440_2214166137"]=81,["2275966168_2387878113"]=1,["4008476121_1270530866"]=130,["2849442177_1409725362"]=123,["1420576536_1437208287"]=85,["2475359963_1181673107"]=81,["90859912_1127414021"]=66,["112543578_1704222421"]=43,["2904912682_1799775178"]=89,["1691607797_153393363"]=93,["784628789_2299731476"]=141,["2071267133_2848691316"]=141,["2454608873_2136586608"]=141,["1232227621_436946062"]=141,["3923335362_2599308770"]=141,["2002712443_2676602819"]=2,["4090154618_3938366584"]=64,["4005336713_4057767775"]=26,["1694529097_317003277"]=53,["433512081_2190962163"]=64,["2577168909_3446144259"]=74,["895096815_2203995068"]=146,["3783381808_2802869923"]=1,["1635677699_1484159580"]=11,["774596418_446939715"]=11,["4122471243_319777700"]=11,["487093689_1683280038"]=11,["112492875_1160309413"]=28,["2473951778_1158391034"]=11,["2874582321_2179458025"]=135,["2110975179_691536174"]=129,["1064799971_467320694"]=11,["3908083186_2459609845"]=41,["991171421_2525107106"]=36,["3895052597_4042209266"]=11,["3991664920_3420372988"]=15,["3336731680_2778802931"]=11,["1880731633_4178709826"]=34,["2431089428_2403163670"]=114,["2365182911_1732474872"]=85,["844358611_2333948967"]=55,["4055204532_2106026725"]=72,["2751789500_1566564485"]=72,["3670548646_88962760"]=61,["4081727084_91912527"]=132,["1494136184_2074060712"]=5,["849468365_852990721"]=48,["313663670_2185082724"]=6,["1407965621_863033019"]=105,["822517909_1201287679"]=63,["1908041524_2529413850"]=54,["3367526567_1362148561"]=19,["3203287423_2415116671"]=132,["123191798_306624002"]=94,["3531867381_290140920"]=83,["1818278849_403468269"]=128,["695798595_171738667"]=128,["2743642624_1876352484"]=86,["272443279_761209033"]=139,["3578013690_1725082567"]=128,["1100177793_2580135248"]=99,["1825588699_3909741102"]=84,["863903520_3822488269"]=128,["2788410784_242415235"]=139,["2652652298_3655077556"]=47,["3627626225_1091137602"]=128,["3319890744_1163511451"]=128,["921953035_415657474"]=128,["3512493952_3894764438"]=128,["984854229_2722891073"]=128,["2239432578_1424858535"]=128,["3250016815_1436966166"]=128,["3803285521_2781608136"]=128,["3183236751_3671591449"]=129,["2043537254_1628044086"]=128,["2375383694_2052183660"]=128,["3199902970_2929175784"]=117,["1886261278_4292652072"]=41,["3894714434_4189525204"]=20,["4076996796_4038059894"]=23,["4250241880_3421177255"]=88,["3507207036_1793679758"]=35,["684170405_2973331596"]=69,["1839445361_2059306519"]=41,["1446668387_2113321720"]=51,["3124576202_2773111848"]=74,["1501780223_1627953041"]=10,["3659667498_3183838105"]=96,["1677396053_1556384909"]=41,["1187823087_4283932599"]=41,["3327941573_3921639351"]=39,["1707763665_255474281"]=41,["3702691390_1087844740"]=36,["145545145_3643567124"]=95,["4191696673_414285663"]=2,["1239520236_135916130"]=28,["1069108995_3715998159"]=101,["1555007205_572353372"]=43,["1148735369_4238369005"]=136,["574161503_1278119846"]=101,["802211484_3613982397"]=43,["4222167249_148870792"]=101,["2459201359_4040007377"]=79,["2687852778_2301425982"]=93,["3883868024_2526264112"]=13,["2467185101_1036928662"]=115,["1205159039_67152274"]=46,["3749914996_4011028578"]=40,["2878496521_3994216752"]=98,["1114806437_1033908950"]=79,["946249579_2600132462"]=90,["3539309412_1941784104"]=146,["3619907841_3867253360"]=31,["2185108901_1893282144"]=79,["2124711955_460679104"]=74,["580192322_4030478348"]=79,["1585752920_3054902095"]=68,["743104915_2138016847"]=22,["1709501599_4137247780"]=79,["2445046135_3988867454"]=79,["2403389015_1204209490"]=90,["2453864194_2046419891"]=92,["571248627_3450107722"]=92,["4180711743_2834729652"]=92,["3076053683_768834100"]=66,["2783289311_3587239632"]=45,["3908178600_4266637467"]=17,["2449898003_4123173521"]=62,["754434213_1216499796"]=92,["791283199_2637141141"]=92,["37690588_3577310670"]=92,["404739808_3132577697"]=47,["1172326186_3986756776"]=58,["1964044885_1480952"]=147,["3615004527_2000134405"]=47,["1278478905_1662704768"]=93,["438085820_1852213273"]=47,["1998123265_1311004221"]=47,["1395868306_1464007522"]=135,["2857985169_1605106036"]=68,["3511243339_2601105067"]=47,["3347914520_3920333007"]=128,["705133469_1810079175"]=5,["3745384747_3715605222"]=63,["3032047928_2338030487"]=36,["3346092496_1143982549"]=3,["2929767860_3134938719"]=34,["1308617254_2815769883"]=148,["1798871652_1995500958"]=47,["3050714873_304922845"]=47,["4125416197_3188573351"]=33,["4142449900_550717718"]=101,["3522803316_31455247"]=20,["654879078_1990885108"]=47,["1859481616_3660914459"]=121,["3545248910_1844597678"]=47,["1979170348_3296565653"]=5,["2614508322_3405314587"]=7,["3233036191_2394514236"]=73,["784127284_928770073"]=110,["1463094049_1014714665"]=149,["1943064277_725688784"]=73,["2981246598_456338391"]=111,["208917809_2892760379"]=73,["2534915915_2133002676"]=73,["2979695885_3880845072"]=8,["1595631927_1972344073"]=82,["2353742044_1850141812"]=12,["3628248586_1039577515"]=73,["3509552105_184867648"]=123,["26948349_2672853759"]=8,["3006039220_1425586249"]=5,["3549152206_3585642711"]=73,["1701483944_3425584807"]=117,["831156725_2301176783"]=32,["724582655_1188666472"]=6,["3394183571_3788997389"]=80,["3819471505_2359408364"]=18,["4175008197_2529935893"]=140,["1771541017_3779789203"]=150,["364544679_4163258960"]=15,["344067591_4246360166"]=124,["2707210853_455058253"]=18,["3192802877_2259905241"]=10,["3474747761_1736199400"]=18,["1929993211_1454698432"]=18,["976259642_1166815137"]=60,["1742022016_2949497458"]=18,["1953722585_1466163277"]=18,["497230311_1247828008"]=18,["2779623229_420144152"]=18,["3752385590_1105312257"]=136,["2360198844_3140603041"]=18,["1242411345_2027554562"]=127,["1980313626_1363237887"]=144,["834028348_3286648148"]=127,["997571967_395934034"]=12,["2194848374_1713244088"]=127,["513680002_2198860613"]=45,["3883883771_2431085547"]=54,["3450278551_3511240909"]=5,["3301746268_1357301183"]=127,["765992553_3804234299"]=40,["902983120_1969384804"]=127,["688221199_337446893"]=127,["1394326557_3080307825"]=72,["1240410692_945323767"]=51,["3496538441_108493641"]=61,["4023105138_3115508976"]=123,["4126959010_1347107270"]=146,["3177566193_2548455996"]=58,["310608933_585478630"]=107,["567614356_3596386855"]=146,["44770079_3218538267"]=12,["1219195103_4037079911"]=7,["3055990860_1154356155"]=77,["511776032_3095686514"]=82,["4195385794_2940087830"]=55,["208454201_291417516"]=86,["2541321506_2742110412"]=33,["3458372283_314715297"]=146,["3985523577_2580496553"]=64,["1192071924_1597924349"]=93,["206044011_2524364094"]=91,["718340007_2443486101"]=146,["3155543144_2541748900"]=140,["2206587602_590303517"]=140,["1027953749_1849182706"]=136,["2622646778_4240795852"]=115,["3100872002_3859715615"]=26,["3672393948_738444611"]=110,["766131353_756816165"]=136,["2022681872_680565574"]=30,["3144615766_725137428"]=136,["3851725408_1808454540"]=100,["1381260162_4255814928"]=136,["132456586_3715243888"]=136,["3989557579_1807592954"]=61,["955523926_793321017"]=29,["2219611976_3256229722"]=2,["3236670527_418301865"]=120,["1298662782_4114321469"]=130,["342182641_442350060"]=141,["4052570883_642695253"]=151,["4067058913_1614112986"]=100,["4204733846_3683695232"]=2,["4081111820_3439711260"]=31,["454254678_2485837978"]=2,["1319246686_3035785978"]=2,["4231533082_824084935"]=111,["2992768118_2944081152"]=86,["1326181128_2134160797"]=96,["3363523347_2184579199"]=50,["440754158_2258641266"]=63,["2643594770_1448355706"]=50,["4086315888_1798725871"]=2,["2602402796_1197661660"]=47,["2852313722_3639720284"]=2,["1156006670_1012694253"]=40,["3223374257_4224066170"]=62,["3256769947_1007292653"]=39,["2577388192_448236517"]=75,["1145638838_3527430217"]=1,["1476210037_3089989596"]=51,["1114797353_2520595202"]=132,["1620921957_3814773613"]=72,["3646788113_149910622"]=32,["1471783461_475744443"]=132,["3891778260_2819021890"]=132,["2579122226_3341839852"]=61,["1133794451_3922481680"]=82,["1080356597_1795040552"]=132,["1735590322_4025286672"]=53,["794325996_93949118"]=128,["1360642128_1265463289"]=132,["1265187356_3917155625"]=106,["174269263_2941549834"]=133,["4002971333_3377816261"]=31,["2900058552_3714856974"]=132,["2136657366_4209232486"]=87,["3231077370_1472972622"]=87,["2275228523_1056516467"]=80,["3060067276_1219671554"]=5,["2190835262_2265430647"]=87,["3707443522_1169413067"]=85,["2400743078_3679524800"]=8,["3055249648_3148196658"]=90,["3400331039_3198923704"]=71,["225912374_3749957422"]=106,["3001662447_924269957"]=87,["1201802073_3756797853"]=87,["3213322138_1039518240"]=87,["1372849249_4199667053"]=82,["3600930106_1826259993"]=132,["2052716653_4024115751"]=68,["4091159650_1569834729"]=82,["461363196_3515138236"]=82,["1279738864_588983404"]=60,["2812207596_264821661"]=82,["1154575533_1104935407"]=82,["2136331105_1644932701"]=77,["396209659_3866165674"]=82,["3567487838_483077882"]=105,["1433122155_1528714632"]=129,["1061428397_653113957"]=32,["3857108260_3020436389"]=145,["1301892871_3947510363"]=129,["328359903_1432088203"]=129,["4243413684_2697321545"]=16,["3944208132_790405151"]=129,["1532602357_2604741862"]=129,["4212168319_3527364752"]=107,["2226359707_1427272827"]=107,["184170416_3448645494"]=107,["2773368993_3322976140"]=130,["1598770360_3981880598"]=107,["2992338785_1246764666"]=152,["2989003202_2717956234"]=107,["3665983551_624921949"]=60,["523459860_3870100700"]=125,["3143884387_3579058356"]=26,["4204114455_3594124284"]=3,["2944216549_1391499301"]=125,["4196139009_966769903"]=62,["4117855940_2409357712"]=108,["4216999399_3996673556"]=125,["56017672_3183639795"]=41,["458468544_3082350341"]=144,["3051897716_223685463"]=144,["2670881998_2278782715"]=144,["3482069762_392528116"]=95,["2013961936_1371663416"]=144,["3590088536_2080256435"]=55,["1601266952_165396704"]=84,["3474047575_472934074"]=95,["2387056591_3950476176"]=146,["506839131_1642109892"]=81,["3812999454_933476621"]=73,["3723474260_1138834998"]=5,["4147063749_1487396654"]=98,["2742259396_2278004145"]=123,["3961954181_3306302894"]=123,["1182750596_1031780771"]=14,["1221921740_3694337114"]=123,["2102935351_761442152"]=86,["3667309897_2345531798"]=26,["1738440059_2920834307"]=84,["458244417_2088073053"]=128,["3690650674_2414304652"]=88,["3501828515_1413142469"]=106,["1275927401_57268217"]=61,["3637726404_2553878593"]=123,["1071210868_1829435759"]=111,["122113109_931069267"]=153,["1310095115_2652748144"]=125,["2981066475_2973045522"]=90,["2182141101_2283939087"]=132,["1087840031_3315695141"]=127,["2562684592_3141598468"]=114,["4180282472_2890749787"]=54,["4010613364_3291756277"]=25,["1465736246_1739041083"]=114,["1624204788_38132300"]=21,["2149478214_4079468061"]=111,["100718895_3112419357"]=59,["1109504973_4284290497"]=38,["304217470_2622184601"]=21,["2841314300_3988261550"]=114,["2321406402_500543344"]=114,["1550439632_3096384137"]=71,["1241572103_2590322391"]=25,["3979241461_466236605"]=45,["1069116878_1377058062"]=112,["1046511901_3861246396"]=25,["3140635916_2699377893"]=13,["1125062325_2598710649"]=25,["3041000884_3557826863"]=35,["3645375399_4272777241"]=25,["4199471513_247516615"]=25,["1000364641_761274615"]=69,["905345788_2946069160"]=69,["3945197515_3979149348"]=69,["3467971788_2327564314"]=88,["1181171913_1639500086"]=69,["154292616_594374953"]=69,["3681011734_1858485668"]=69,["709024495_1392463456"]=33,["3655137462_2676580787"]=86,["572682902_3797946734"]=130,["4111456717_3371803670"]=21,["3814587453_3348379728"]=112,["2194757159_2863245197"]=35,["3140487766_4113070603"]=36,["1428496120_699847973"]=77,["1344725091_158468278"]=3,["3598867753_968967418"]=12,["408951392_2125392182"]=103,["3240221053_3150875450"]=77,["432940448_1915955389"]=70,["1112083236_110816498"]=37,["211927282_2739719949"]=124,["1235296344_3639133997"]=36,["2562481263_1963395863"]=34,["1429548765_3979355114"]=43,["3026852069_430876830"]=138,["954083771_1087364783"]=105,["956609982_1507290759"]=27,["785817419_1523563348"]=68,["3721559118_3643103491"]=76,["2576509914_1237415022"]=24,["2814342636_1767439565"]=22,["3801378345_2239646113"]=19,["285200787_3010812501"]=16,["284612_3580806650"]=115,["2366317732_3664108811"]=136,["3860239931_2934728243"]=46,["2829598037_1331400788"]=99,["3968556473_1622932167"]=36,["3550363213_2661619878"]=88,["2696785850_3155576575"]=38,["1475452149_3918452354"]=23,["4273297221_3756421131"]=23,["1900672880_3143484611"]=139,["3153639719_928900713"]=144,["1211956023_1007969242"]=7,["602720591_3798725005"]=33,["315203836_4228923767"]=83,["877776391_3216257327"]=77,["2314926237_198135497"]=4,["686959774_3243941870"]=34,["2913902687_1292561709"]=76,["2978046944_576229086"]=40,["3507801193_1537264773"]=89,["1650065155_3935275583"]=34,["1113861170_1000601507"]=76,["1340480131_443656152"]=47,["946793377_1179491500"]=96,["279411681_79668620"]=100,["1532195559_2499708000"]=40,["3747879831_3737937436"]=36,["850227188_1965534205"]=62,["1339111265_1318673439"]=43,["2303432798_2990836414"]=68,["3611732854_1193616930"]=81,["3296285858_859904340"]=36,["4228528192_3679378913"]=80,["792343880_1542664609"]=10,["431187184_3498480294"]=15,["4113325363_2949270710"]=15,["2650176742_523775923"]=68,["3767632911_3524365543"]=120,["2255065465_1016823834"]=45,["4247156111_1097204932"]=130,["4051291445_3544064538"]=10,["2784916707_119933714"]=31,["185374467_2759574869"]=91,["3232205192_54835491"]=49,["3099755022_4175822767"]=154,["1910477918_3923159924"]=4,["1617645703_1158480634"]=8,["1513439615_2973881906"]=20,["3731243133_3679748713"]=1,["3282398547_2951246036"]=29,["3321264477_1365662291"]=135,["2974322125_3202272021"]=86,["1246688546_162862519"]=54,["2125681089_2246314756"]=52,["3339306365_191188846"]=86,["2581734611_1920821135"]=7,["3789190978_1233025979"]=95,["3020964153_986766178"]=56,["920245209_2566669448"]=106,["4233451261_2278648504"]=117,["3046829892_3862000861"]=35,["2972567099_884931342"]=65,["2524104254_404311524"]=106,["3887119540_4109291591"]=1,["1984219235_106112807"]=7,["2769956807_4239739254"]=154,["1029160460_2556244903"]=120,["2741868233_656637043"]=133,["1810154583_2661671392"]=12,["2651771528_3483493447"]=89,["3716586680_3424841136"]=100,["3869488016_2330887416"]=38,["3739816813_1813866703"]=36,["1239438875_658630346"]=43,["3717580394_3461229574"]=46,["375104569_961159095"]=5,["1100199038_3566309872"]=21,["1230444601_3764244273"]=51,["2430790191_2034955132"]=92,["4207699456_3079142854"]=91,["3686452177_3671456913"]=83,["3733701284_2101160107"]=71,["1765356283_2745752648"]=78,["1860498650_4286992453"]=8,["2581526084_2782719023"]=20,["4083053439_2600481031"]=46,["268384903_4250563792"]=16,["5216624_2673735872"]=14,["1559110500_2296318853"]=10,["2236580305_3687249419"]=35,["870645014_613092757"]=24,["3133627200_1681981815"]=31,["623003121_3725997279"]=60,["1593660117_1616287814"]=3,["1946987315_3426601798"]=115,["3700683218_4153798726"]=126,["3256316474_2790565458"]=63,["3505052705_3870919510"]=42,["78166872_1807082905"]=132,["1192713741_906208422"]=75,["3315019514_692561182"]=55,["663702842_186986478"]=62,["294069211_1249582469"]=55,["2066662103_3455721165"]=15,["969524470_733450237"]=1,["2714817295_3449599031"]=14,["4252540444_970342753"]=123,["1292006006_1792723408"]=81,["1247241678_2066751897"]=124,["3272516175_4289623148"]=155,["1145819791_4250901954"]=98,["1313793463_3455178155"]=10,["1884498340_3113468407"]=3,["3663598249_426568492"]=95,["147030677_1790100861"]=1,["559415538_160193137"]=112,["35358596_797761745"]=9,["1985265600_3560254934"]=120,["1936149339_3682643453"]=136,["234674560_1331613222"]=151,["700613239_1208453265"]=22,["3952850853_813988690"]=9,["105141203_200330316"]=68,["34962688_454054042"]=45,["2193840233_3490684238"]=112,["96079845_3432461574"]=30,["1338499364_3481543285"]=105,["435507077_2964539239"]=68,["86048718_1107257058"]=124,["3742101464_4243024544"]=91,["3612368963_2958413839"]=93,["2332031365_3424849698"]=56,["3757723841_698711088"]=100,["2626732660_522060667"]=113,["1504679526_3338893623"]=74,["1769754667_2354148215"]=70,["2292380561_214411225"]=156,["88959406_2808565714"]=90,["2437584544_2956991119"]=19,["1582725445_3198987962"]=45,["1409963297_3412145334"]=68,["4204112642_2974569464"]=110,["1185736125_2575187632"]=40,["4206081191_147145780"]=1,["896867128_1415075345"]=9,["338282614_2311373381"]=14,["3971416567_2645889491"]=21,["155640253_2069121957"]=89,["2460131608_381258072"]=74,["4243181012_1865859293"]=112,["2813543517_673774561"]=105,["609295304_3794473948"]=72,["2603047195_1887707705"]=42,["2768315969_3101790725"]=29,["3801375238_3024500972"]=19,["4277234279_2751567001"]=74,["3822994154_1541534283"]=41,["373240587_4221259684"]=74,["2130741743_2845212881"]=14,["4099436182_3369113651"]=79,["1676363499_1844596080"]=10,["527826371_3111418117"]=10,["3111680121_2023189250"]=28,["144136935_2595400514"]=60,["1234686399_3350029711"]=33,["3938893674_2555895327"]=118,["2096787065_396331651"]=156,["3212911541_3842901902"]=19,["2209113481_3971285735"]=101,["809350479_1410782885"]=45,["2106541127_905590340"]=36,["4167153419_513194283"]=45,["1776485553_668017003"]=25,["2862797872_4105250914"]=57,["4078294773_1889603600"]=42,["1971121223_4135288733"]=2,["1548780009_3252517951"]=17,["1004209810_975440342"]=15,["993775059_313532147"]=88,["473367599_1793184950"]=76,["1606145329_2258702431"]=71,["4121470780_3366298875"]=105,["888824889_2010282215"]=33,["286663424_2076147419"]=40,["2567495910_664285164"]=56,["6143341_1241027637"]=79,["3269895394_3643216959"]=63,["4051618851_934130590"]=33,["786765878_831538727"]=91,["2593661039_1277455237"]=119,["4041928164_126964399"]=8,["3263629582_1467859837"]=1,["799003729_2007385531"]=81,["2256829486_691449198"]=20,["1085654949_4032981797"]=51,["976791583_3360731074"]=18,["790097662_2344662234"]=120,["2663769224_1758085602"]=51,["1126258943_1877938400"]=30,["3629946841_508937162"]=125,["2107264323_2994002970"]=98,["2057482861_2970584922"]=51,["1718749527_3427247515"]=86,["4063276119_285069002"]=85,["2330578696_3524937484"]=33,["58663204_203522985"]=125,["4029838829_1870585834"]=7,["200279980_1807075310"]=58,["1666382354_3187943258"]=129,["142628158_1188368781"]=46,["497917996_2628185080"]=84,["2706739825_1886176380"]=2,["657862284_3189514271"]=80,["1064495700_624112200"]=63,["300638621_3334934865"]=50,["1668325625_2593706638"]=24,["1974995372_3845901994"]=135,["564499991_4286630692"]=24,["528115641_572563871"]=24,["2759753099_304752108"]=66,["1653262914_1133536195"]=7,["1198156025_1155331491"]=8,["2309822188_1163979220"]=28,["3710385765_2139270416"]=9,["1745963374_1722390512"]=40,["2571205448_1932274652"]=130,["756423767_1024321593"]=76,["298549229_3102408246"]=40,["3432989348_3182545121"]=72,["429083811_1894088864"]=61,["2333482627_1343031008"]=61,["1377800422_2690849799"]=42,["2144763308_3155629629"]=48,["4127377066_1949166049"]=68,["2340709024_4259072072"]=100,["2182288981_4225827097"]=51,["1705872416_1360339124"]=87,["185587584_3456778399"]=16,["2555780374_627764588"]=99,["3586718666_2626292946"]=54,["1134686984_3319361768"]=31,["978157378_554420112"]=150,["1242308220_4055673149"]=114,["3075762101_1341757156"]=37,["3767937812_2606990382"]=17,["627514062_32080881"]=118,["4036197894_1965933647"]=5,["1551671855_3474841683"]=53,["1055094146_1513138379"]=54,["2819080798_1506370936"]=95,["56863612_3079544634"]=40,["937510885_4238402827"]=53,["2356425994_1350270048"]=19,["2641848704_2024629699"]=112,["3631386114_3219378619"]=15,["4042265990_3126147174"]=134,["24409299_1914976164"]=8,["3253743854_979365912"]=157,["2716751640_178336094"]=123,["2259640661_976975607"]=2,["2647321679_3358515630"]=16,["1029673597_756738901"]=50,["2841363830_4015578124"]=14,["1061994160_3150427485"]=34,["2426159363_255428349"]=12,["467860929_3473212012"]=41,["864937582_1733056526"]=45,["3353871370_709742718"]=33,["3955174653_3392271949"]=64,["432718478_1929341475"]=106,["4161817567_3692150314"]=9,["3945619499_2720814175"]=10,["1609710726_339535447"]=74,["618738763_1331886751"]=4,["338740368_2566560481"]=62,["626746928_2050301246"]=71,["1129976461_545125128"]=10,["2524602273_1816935846"]=35,["3322320010_2255226593"]=15,["3372051865_3431045374"]=1,["1677007655_3533895311"]=114,["3571370753_3127072286"]=84,["1621277435_3360022949"]=158,["91761008_177406523"]=47,["2051461298_2856899546"]=84,["2636086311_569313322"]=37,["1799820382_2958985144"]=131,["19672284_306855527"]=42,["4151855764_997983649"]=6,["3332323115_791848406"]=18,["3397653860_1295949680"]=29,["289373728_563817213"]=43,["942729837_2329297587"]=115,["3017212543_545373651"]=6,["3354832777_1391941578"]=61,["4110532373_2660020964"]=38,["1107997820_2216884734"]=29,["199357964_2435710748"]=137,["3389879283_3927382154"]=62,["1727483426_1767538395"]=7,["3669853662_717777789"]=91,["2632282461_1796722554"]=23,["2401281125_3995434963"]=70,["1529265363_456117037"]=70,["1242876155_2993942206"]=70,["3885892611_3302000140"]=156,["3860550743_514830847"]=26,["1167396673_1809248927"]=159,["3814039088_1122335065"]=160,["4270666745_1186320256"]=160,["1337290940_3589443021"]=160,["2492032624_2963304499"]=160,["4250604896_1629227515"]=160,["2445266696_1669439431"]=161,["2355585729_1741760798"]=161,["1029644676_4103498579"]=161,["3865261896_2445579949"]=161,["2410759256_1081667429"]=161,["1864936740_722344994"]=29,["4092087687_2973943243"]=29,["547047233_1176185976"]=29,["3835039554_2327175773"]=29,["3348157820_2060994435"]=29,["2704580206_1842455890"]=29,["342109042_2957925655"]=162,["572600993_2329347067"]=162,["1567124565_1287544996"]=162,["2996823418_2283851298"]=162,["2023969931_1416990674"]=163,["3051517096_2509646707"]=163,["2208787835_2937025951"]=163,["4243469199_1768298176"]=163,["1577413727_2186299032"]=163,["2052659518_1990215073"]=164,["1056330197_1834876371"]=164,["4137809876_3275320537"]=164,["3530770467_3583624856"]=164,["4219412468_146007348"]=165,["634633290_419461511"]=165,["1221716361_3388906585"]=166,["553884313_407037329"]=166,["4198468693_2098206831"]=166,["154004582_546287862"]=166,["2281764458_1332894860"]=166,["832194694_1776037027"]=167,["2815103327_2045961807"]=167,["1764539702_801786899"]=167,["2643353758_1647084112"]=167,["2507824728_144118016"]=168,["2649835553_710113595"]=168,["693361504_365018527"]=168,["3278523164_3409464600"]=168,["2870314464_1855491764"]=168,["3057960874_4169371314"]=168,["2040982828_610589325"]=168,["1553029270_2281163191"]=168,["1100107909_2078039492"]=168,["3017959095_430693517"]=168,["2564250359_45737299"]=124,["1821361951_434227209"]=124,["1681744208_3405229627"]=124,["1184506037_1394392979"]=124,["2644915833_911098477"]=124,["864943867_101302930"]=169,["2268032442_966460982"]=169,["2719537152_2584220940"]=169,["3887577837_229130648"]=170,["105586833_696190493"]=170,["2323775814_2684233331"]=170,["1951493075_2085605254"]=170,["3810089190_3367657572"]=170,["1138201028_2349231955"]=170,["2279266759_1084793206"]=170,["3199548160_594791082"]=171,["704448565_2542167368"]=171,["4145259688_4082780171"]=171,["3525579026_1355373361"]=171,["2066392212_3636353608"]=171,["3682709875_1482380068"]=171,["927950206_2818169166"]=171,["594339323_1168676946"]=171,["3301138800_3041629638"]=171,["13511027_2045074403"]=171,["1161179662_3984704789"]=172,["2345770599_3149492041"]=172,["2985159157_2528820252"]=172,["3466901249_1356062531"]=172,["1817176273_3152383771"]=172,["2772206588_2636133117"]=172,["904819642_2293268662"]=172,["1053106507_3345845149"]=173,["589139074_3275570500"]=173,["3374587134_499436995"]=173,["2029848087_3754871560"]=174,["2534051640_458253710"]=174,["4211820606_3549750840"]=174,["1816361739_1734429146"]=174,["3976156124_3592340318"]=175,["413650484_3443977732"]=175,["3431903234_1263621605"]=175,["2212208963_159706618"]=175,["354327180_262163659"]=175,["3238959021_1822225488"]=175,["648090406_2625632708"]=175,["3585307413_3252703581"]=175,["2002578930_3065628899"]=139,["1787052091_3001646650"]=139,["4258034446_102552024"]=139,["2747753430_3087861000"]=139,["2408611363_2329911081"]=139,["647941029_44605008"]=139,["2194866109_2038633679"]=139,["2434747448_1805025012"]=176,["1472493216_4212350760"]=176,["1243405161_4282640881"]=176,["3173157010_1780969418"]=176,["3197295539_1501421921"]=176,["1254770267_1109773371"]=176,["3050101589_4201376966"]=177,["2468785077_2354395965"]=177,["2544865895_3649786454"]=177,["2882319794_2452065007"]=177,["3922696310_1122760662"]=177,["4223586860_512956657"]=178,["3581241145_1272776176"]=178,["3386380386_2974975112"]=178,["4178411255_2359625310"]=178,["513997436_2084965322"]=178,["2003863916_2918871554"]=178,["66874732_1147462340"]=179,["1781407356_2514000652"]=179,["2319444481_2558641790"]=179,["2648042012_844705975"]=179,["2627295648_1108167862"]=180,["1509700944_899483035"]=180,["3054222463_4043549469"]=180,["3194050840_1023435929"]=180,["3618843144_3971751249"]=180,["60445758_1789634224"]=180,["1346419045_2867552435"]=180,["1728774150_3866342371"]=180,["3684943155_3283837585"]=181,["805001435_3638775755"]=181,["3361004624_671105631"]=181,["1695051946_146645412"]=182,["1835177421_3300814368"]=182,["699318368_3321212561"]=182,["3445368918_1116685277"]=183,["427120224_3298359356"]=183,["4135771983_415418"]=183,["1072804962_650373980"]=183,["601348270_3230461231"]=183,["3320701044_1166593061"]=183,["1036553399_2811308440"]=183,["1263461770_1744969941"]=184,["2881905768_2384572013"]=184,["3077247795_1957572373"]=184,["4178782290_524152222"]=185,["223065530_73777348"]=185,["3647130508_2188540709"]=185,["2520242893_3232219962"]=185,["1905811014_809815726"]=185,["2472798847_732155977"]=19,["875579094_2713291971"]=19,["3550462557_1364885847"]=19,["2152017670_2434418516"]=19,["3013527919_1020304118"]=19,["2708541137_2512829956"]=186,["2141168204_4045050695"]=186,["489583011_2958392814"]=187,["1596808295_1620639959"]=187,["1247972505_1707445569"]=187,["606224269_430334692"]=187,["3001484354_528663509"]=187,["4256306435_1566014410"]=187,["445310749_2336612617"]=187,["88004340_602347908"]=187,["3991648768_3486850549"]=187,["2341692548_124876709"]=188,["2526047383_4217037782"]=188,["1083735773_2805782268"]=188,["3596436754_2702735309"]=188,["2567459923_3821916114"]=188,["3909082154_2083006327"]=188,["2167377172_1630248722"]=188,["3962295465_1097417014"]=188,["558885754_1480091690"]=188,["3336597489_2832950718"]=188,["2963724004_624302329"]=189,["2937251597_2375344244"]=189,["464548940_2986747088"]=189,["2059707571_604291290"]=189,["2641043512_3571961166"]=189,["3978363388_1858210067"]=189,["2232654362_1011124082"]=189,["3379955916_94245787"]=189,["20451727_1647833451"]=190,["4116745319_2037374001"]=190,["1958574571_2878271819"]=190,["1871494383_4197792775"]=190,["4108899989_695873672"]=190,["3304695143_4210201837"]=190,["1195520746_586235589"]=191,["1492517635_2320746056"]=191,["2955112439_1717682745"]=191,["3318859400_1561835784"]=191,["400694286_3625791967"]=192,["2268130376_3448603540"]=192,["2405042479_26102800"]=192,["2710682682_1421889809"]=192,["1975042572_3537365744"]=192,["4877171_3919679937"]=192,["3282769949_3048595817"]=192,["3472381870_1169375400"]=193,["2481788445_352026570"]=193,["860226554_2485024422"]=193,["3572074353_1694333746"]=193,["679452469_2830306777"]=194,["112470560_4261220568"]=194,["3629811389_2569092507"]=194,["424406892_4033739487"]=153,["2957651345_1257675469"]=153,["646911582_1288846332"]=153,["2617136872_1967960409"]=153,["2714502873_66190354"]=195,["4242098026_1387905904"]=195,["3524457087_133684849"]=195,["649868141_3135873957"]=196,["996449956_3199800700"]=196,["3476816716_2783000614"]=196,["1509505155_2747635991"]=196,["170120664_1669685012"]=196,["690294758_2481519306"]=196,["2882552609_3576851867"]=196,["3887327057_4033402205"]=135,["3267758712_1923644476"]=197,["575572890_2492199556"]=197,["922835812_2446819090"]=197,["3239928587_3271197461"]=197,["2370282270_1571794444"]=197,["3256005215_528094739"]=197,["1473470323_3147369677"]=198,["3747663551_274657636"]=198,["2575225493_648426339"]=198,["1200651784_1115299360"]=198,["1299761699_3551299485"]=198,["1940324157_610282173"]=198,["2483459639_2664103863"]=198,["2868750334_3729749791"]=199,["384339316_4018656311"]=199,["653917830_1007644754"]=199,["1679166593_357152258"]=199,["405828061_3614474712"]=199,["4162946464_3660176554"]=199,["3256182764_3019031448"]=199,["1612170695_2369936272"]=199,["3897699656_311692565"]=199,["4126237948_4106191147"]=200,["27916564_4024937585"]=200,["3581970210_1777342352"]=200,["26249731_181186315"]=200,["1062173613_3614229936"]=200,["3913771495_2332749978"]=200,["2922810682_2377100466"]=200,["3935946193_2521961664"]=200,["3430135089_3765224251"]=200,["2721252901_2618240158"]=200,["3748147977_4163276333"]=201,["2329495553_3640525901"]=201,["1590248736_3150101718"]=201,["431530493_3177701630"]=201,["2012746473_3238268763"]=201,["185223655_82286460"]=201,["348026894_2890231793"]=201,["4234876154_1081568128"]=201,["1814237114_3076350800"]=37,["594943739_4119386959"]=37,["1710049761_1458634409"]=37,["2052683784_4266788388"]=37,["4168054778_3298274034"]=202,["3601122031_2446964723"]=202,["1358322629_3931665986"]=202,["2229688036_2305085145"]=202,["3512151532_2847687865"]=202,["310419471_3601410735"]=54,["2219154368_3498937246"]=54,["3986155728_20050518"]=54,["171469915_4057137090"]=54,["327085971_521269877"]=203,["765516429_3906821973"]=203,["17830957_1898121479"]=204,["3618536087_124668873"]=204,["517804474_564917807"]=204,["671228098_4015034159"]=205,["1847344360_3651685672"]=205,["2314626779_3767119341"]=206,["1711402996_605487979"]=206,["3270671293_1026962079"]=206,["1650028122_3184737267"]=206,["570454344_2835713244"]=101,["816588793_1043916752"]=101,["3996147867_2790080714"]=207,["3237729678_4077084107"]=207,["2096037636_3268148963"]=207,["356429370_3754444422"]=207,["110689123_661021881"]=207,["3067513746_2470178880"]=207,["1748510479_4159167747"]=207,["108565531_2340696742"]=207,["2635923041_1489714729"]=207,["3528060704_438208054"]=207,["2900108642_645814810"]=208,["3265042038_1511896511"]=208,["2122956028_1809127063"]=208,["760435111_2878722196"]=208,["1079445530_2346127024"]=208,["251795803_3372398255"]=208,["2579964564_3475380126"]=208,["3071055745_2590509727"]=208,["1372310523_1042500481"]=209,["513727162_2096559006"]=209,["2287722869_2060604079"]=209,["2599925700_3991878051"]=209,["1406107193_1023936413"]=209,["704981565_1729855004"]=209,["394325937_1152359370"]=209,["2267111694_3407766862"]=209,["270824521_1259239679"]=210,["129641097_529421436"]=210,["3549648063_2577002397"]=210,["667666775_2193736391"]=210,["2711179389_4181721974"]=210,["1597546177_3505622673"]=210,["1692371372_681715833"]=210,["1422850654_4213869596"]=210,["2463936718_2624268076"]=41,["1054784527_3266985120"]=41,["2391854334_1994893401"]=41,["711153847_1875286445"]=41,["43078060_1010596414"]=41,["4141904554_3994849520"]=41,["3833653141_4130688556"]=211,["3663664699_731194519"]=211,["674177033_1239590366"]=211,["2217553096_389267026"]=211,["2925840709_3737267843"]=211,["2602526533_2299030398"]=212,["2091967438_2045470442"]=212,["358781150_2824281890"]=212,["1781255722_1849588861"]=212,["2570694169_866243812"]=212,["1107671253_1458776346"]=212,["742722497_714131135"]=212,["2046062793_172510431"]=212,["3725939394_4259853412"]=213,["3770407000_3986826624"]=213,["2533003496_1478074875"]=213,["3016566098_4220170945"]=213,["2932747585_128001714"]=213,["1337765841_2459614386"]=213,["2672482037_1997968351"]=217,["3261044550_643738813"]=217,["2441443869_3860753086"]=217,["1982529174_385705770"]=217,["2581428153_3529755052"]=217,["1301261567_3121745431"]=219,["3047866428_1477176234"]=219,["785295942_2336548645"]=219,["3667277742_2417805951"]=219,["2623574674_1214260459"]=219,["1869804193_369069170"]=219,["1923768168_296696491"]=219,["3269931653_2991037214"]=220,["1304245761_2228294751"]=225,["1117163341_4237539506"]=226,["2378937969_2612565395"]=226,["616891383_332371178"]=226,["1772737993_822826081"]=227,["2522336170_2339715931"]=228,["1478466867_3700208911"]=228,["84597888_2378467949"]=228,["2189452787_1240866668"]=228,["151992328_801615599"]=228,["1969570172_1948210425"]=231,["2112771845_1457208514"]=231,["3945491658_1358929395"]=231,["2086887423_3825873425"]=231,["448696375_3753548043"]=231,["1912782491_2682798611"]=235,["1862383240_1673778784"]=235,["114419638_2126540293"]=235,["3021105928_3608273297"]=236,["488431246_1600577768"]=236,["1786371623_1713359321"]=236,["2428887776_3215417644"]=239,["3052558170_473199126"]=239,["3057779835_795802813"]=239,["3624056687_1393365784"]=239,["1083980419_1045108165"]=239,["1397576933_3286272429"]=192,["1277868080_2126119270"]=192,["3520728590_2473281123"]=192,["3972901148_1680783499"]=241,["3255180297_828417418"]=241,["242536447_1726473082"]=241,["909859785_4111005800"]=241,["1980166953_2752734232"]=242,["2308564527_517459105"]=243,["2757024483_3726379399"]=101,["113214771_891967967"]=101,["3131748281_81984247"]=101,["2764355314_1900482591"]=244,["2090244902_1370724159"]=244,["1005479436_316419835"]=244,["2905300419_351834058"]=244,["3799927938_1445803989"]=244,["1189179102_208270115"]=200,["38676021_395594577"]=200,["3754461242_389694717"]=246,["4043521327_1114921468"]=246,["2763146791_1655493532"]=246,["3006011623_908918559"]=246,["301428693_2109442995"]=246,["3320275700_512176936"]=246,["2912463880_3139956868"]=246,["3897852478_2054994135"]=207,["4203454559_1585505535"]=250,["2496336715_585304922"]=250,["1628132719_2138089276"]=255,["2398936128_3152939450"]=255,["1293791022_3891951890"]=255,["3423258635_880259918"]=256,["1881137793_96407654"]=256,["2165218072_534509550"]=257,["3444857613_2156845815"]=257,["581161506_1141929073"]=257,["393721981_4017447009"]=257,["370309390_2134976375"]=257,["1026042905_768154060"]=60,["1289725024_2989289833"]=60},
 }
 
 
@@ -6742,7 +7008,7 @@ end
 
 -- picks a legal book move for the current position (and whether it is a gambit), or nil.
 -- Third result: the best legal named gambit available here ({uci, name}), whether or not it is chosen.
-local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle)
+local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle, gameSeed)
 	local entry = BOOK[h1 .. "_" .. h2]
 	if not entry then
 		return nil
@@ -6752,7 +7018,8 @@ local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle
 		legal[moveToUci(m)] = m
 	end
 	local st = STYLE_PARAMS[styleNameIn] or STYLE_PARAMS.Normal
-	local bestMove, bestScore, bestGambit, bestUci, bestAlien = nil, -100, false, nil, false
+	local cands = {}
+	local bestScore = -100
 	local opportunity, oppWeight = nil, -1
 	for _, e in ipairs(entry) do
 		local m = legal[e[1]]
@@ -6767,9 +7034,9 @@ local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle
 			end
 			if tags.G then
 				if gambitsAnyStyle then
-					sc = sc + (st.gambit >= 120 and 6 or (styleNameIn == "Normal" and 0 or 2))
+					sc = sc + (st.gambit >= 120 and 8 or (styleNameIn == "Normal" and 2 or 4))
 				else
-					if st.gambit < 60 then sc = sc - 5 elseif st.gambit >= 120 then sc = sc + 2 end
+					if st.gambit < 60 then sc = sc - 5 elseif st.gambit >= 120 then sc = sc + 4 end
 				end
 				if e[4] and e[4] ~= "" and e[2] > oppWeight then
 					opportunity, oppWeight = { uci = e[1], name = e[4] }, e[2]
@@ -6777,12 +7044,45 @@ local function pickBookMove(rootMoves, styleNameIn, alienAlways, gambitsAnyStyle
 					opportunity, oppWeight = { uci = e[1], name = "Alien / Sharp Gambit" }, e[2]
 				end
 			end
-			if sc > bestScore then
-				bestMove, bestScore, bestGambit, bestUci, bestAlien = m, sc, tags.G == true, e[1], tags.Alien == true
-			end
+			if sc < 2 then sc = 2 end
+			if sc > bestScore then bestScore = sc end
+			cands[#cands + 1] = { m = m, sc = sc, gambit = tags.G == true, uci = e[1], alien = tags.Alien == true }
 		end
 	end
-	return bestMove, bestGambit, opportunity, bestUci, bestAlien
+	if #cands == 0 then
+		return nil
+	end
+	local chosen = cands[1]
+	if #cands > 1 then
+		local cutoff = math.max(8, floor(bestScore * 0.30))
+		local pool, totalW = {}, 0
+		for _, c in ipairs(cands) do
+			if c.sc >= cutoff then
+				local w = floor((c.sc * c.sc) / 8) + 1
+				totalW = totalW + w
+				pool[#pool + 1] = { c = c, w = w }
+			end
+		end
+		if totalW > 0 and #pool > 1 then
+			local gs = (gameSeed ~= nil) and abs(floor(gameSeed)) or T.sessionSalt
+			local seed = bxor(bxor(gs, h1), h2)
+			seed = bxor(seed, 0x9E3779B9)
+			seed = (seed * 1664525 + 1013904223) % 4294967296
+			seed = (seed * 1664525 + 1013904223) % 4294967296
+			local roll = (seed // 65536) % totalW
+			local acc = 0
+			for _, p in ipairs(pool) do
+				acc = acc + p.w
+				if roll < acc then
+					chosen = p.c
+					break
+				end
+			end
+		elseif #pool == 1 then
+			chosen = pool[1].c
+		end
+	end
+	return chosen.m, chosen.gambit, opportunity, chosen.uci, chosen.alien
 end
 
 function Claude1.openingName(fen)
@@ -6796,7 +7096,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- root search: iterative deepening, aspiration windows, easy-move detection, 2-phase MultiPV
 ------------------------------------------------------------------------------------------------
-local rootInCheck = false
+-- T.rootInCheck lives in T
 
 local function legalRootMoves()
 	local pseudo = {}
@@ -6827,7 +7127,7 @@ local function rootBonus(m)
 	if flag >= 3 then bonus = bonus + style.rootCastle end
 	if (not capture) and t ~= 1 and flag < 3 then bonus = bonus + style.rootQuiet end
 	if style.rootCheck ~= 0 then
-		if makeMove(m, rootInCheck) then
+		if makeMove(m, T.rootInCheck) then
 			if inCheck() then bonus = bonus + style.rootCheck end
 			unmakeMove(m)
 		end
@@ -6845,7 +7145,7 @@ local function copyPV(m)
 end
 
 local function enterRootMove(m)
-	makeMove(m, rootInCheck)
+	makeMove(m, T.rootInCheck)
 	MOVEAT[0] = m
 	PIECEAT[0] = board[(m // 128) % 128]
 end
@@ -7005,13 +7305,13 @@ local function searchCore(opts)
 	style = STYLE_PARAMS[styleName] or STYLE_PARAMS.Normal
 	yieldFn = opts.yield
 	cancelFn = opts.cancel
-	yieldEvery = opts.yieldEvery or 0.014
-	yieldMin = opts.yieldMin or 0.010
-	yieldMax = opts.yieldMax or 0.022
+	T.yieldEvery = opts.yieldEvery or 0.014
+	T.yieldMin = opts.yieldMin or 0.010
+	T.yieldMax = opts.yieldMax or 0.022
 	rootSide = side
 
-	rootInCheck = inCheck()
-	result.inCheck = rootInCheck
+	T.rootInCheck = inCheck()
+	result.inCheck = T.rootInCheck
 	local rootMoves = legalRootMoves()
 	if opts.onlyMoves then
 		local keep = {}
@@ -7040,12 +7340,13 @@ local function searchCore(opts)
 			rootMoves,
 			styleName,
 			opts.alienGambits ~= false,
-			opts.allowGambitsAnyStyle == true
+			opts.allowGambitsAnyStyle == true,
+			opts.gameSeed
 		)
 		result.gambit = opportunity -- {uci, name}: a named gambit is available in this position
 		if bookMove then
-			hardLimit = math.min(hardLimit, 0.34)
-			softLimit = math.min(softLimit, 0.08)
+			hardLimit = math.min(hardLimit, 0.40)
+			softLimit = math.min(softLimit, 0.12)
 			maxDepth = math.min(maxDepth, 6)
 			minDepth = math.min(minDepth, 4)
 			easyMinDepth = 0
@@ -7078,10 +7379,10 @@ local function searchCore(opts)
 	T._abortRequested = false
 	T._inDepth1 = false
 	stopFlag = false
-	selDepth = 0
-	searchStart = clock()
-	deadline = searchStart + hardLimit
-	nextYield = searchStart + yieldEvery
+	T.selDepth = 0
+	T.searchStart = clock()
+	deadline = T.searchStart + hardLimit
+	T.nextYield = T.searchStart + T.yieldEvery
 	for i = 0, MAXPLY + 2 do
 		KILLER1[i], KILLER2[i] = 0, 0
 	end
@@ -7208,7 +7509,7 @@ local function searchCore(opts)
 			for k2, mv in ipairs(pv) do uci[k2] = moveToUci(mv) end
 			opts.onProgress({
 				lines = { { uci = moveToUci(best.move), score = score, depth = depth, pv = uci } },
-				depth = depth, nodes = nodes, elapsed = clock() - searchStart,
+				depth = depth, nodes = nodes, elapsed = clock() - T.searchStart,
 			})
 		end
 
@@ -7221,7 +7522,7 @@ local function searchCore(opts)
 			result.stop = 'forced'
 			break -- only one legal move
 		end
-		local elapsed = clock() - searchStart
+		local elapsed = clock() - T.searchStart
 		if depth >= minDepth then
 			local soft = softLimit
 			if stable >= 5 then
@@ -7279,13 +7580,13 @@ local function searchCore(opts)
 			end
 			local K2 = math.min(K - 1, #others)
 			local now = clock()
-			local used = now - searchStart
+			local used = now - T.searchStart
 			local budget = (hardLimit <= 1.0)
 				and math.min(hardLimit * 0.26, math.max(0.035, used * 0.28))
 				or math.min(hardLimit * 0.5, math.max(0.06, used * 0.55))
 			local deadline2 = now + budget
-			if deadline2 > searchStart + hardLimit + 0.05 then
-				deadline2 = searchStart + hardLimit + 0.05
+			if deadline2 > T.searchStart + hardLimit + 0.05 then
+				deadline2 = T.searchStart + hardLimit + 0.05
 			end
 			stopFlag = false
 			deadline = deadline2
@@ -7381,9 +7682,6 @@ local function searchCore(opts)
 			elseif #lines >= K then
 				table.remove(lines)
 			end
-			if chosen.score < topScore then
-				chosen.score = topScore -- keep the book move on top
-			end
 			table.insert(lines, 1, chosen)
 			result.book = true
 			if result.gambit and result.gambit.uci == bookUci then
@@ -7411,13 +7709,13 @@ local function searchCore(opts)
 		result.lines[j] = { uci = moveToUci(entry.move), score = entry.score, depth = result.depth, pv = uci }
 	end
 	result.nodes = nodes
-	result.elapsed = clock() - searchStart
+	result.elapsed = clock() - T.searchStart
 	result.cpuTime = math.max(0.0001, result.elapsed - (T._wait or 0))
 	result.nps = result.elapsed > 0 and floor(nodes / result.elapsed) or 0
 	result.cancelled = cancelFn ~= nil and cancelFn() == true
 	result.timedOut = (not result.cancelled) and clock() >= deadline
 	result.easy = easy
-	result.seldepth = selDepth
+	result.seldepth = T.selDepth
 	return result
 end
 
@@ -7432,7 +7730,7 @@ end
 
 function Claude1.isRunning()
 	-- a search whose thread died (no heartbeat for 3 s) no longer counts as running
-	return running and (clock() - lastBeat) < 3
+	return running and (clock() - T.lastBeat) < 3
 end
 
 function Claude1.search(opts)
@@ -7440,7 +7738,7 @@ function Claude1.search(opts)
 		return { lines = {}, depth = 0, nodes = 0, elapsed = 0, nps = 0, busy = true }
 	end
 	running = true
-	lastBeat = clock()
+	T.lastBeat = clock()
 	local ok, result = pcall(searchCore, opts)
 	T._inDepth1 = false
 	T._abortRequested = false
@@ -7575,6 +7873,7 @@ end
 
 function Claude1.clearHash()
 	T.MIN_GEN = ttGeneration + 1
+	for i = 1, 4608 do T.CAPHIST[i] = 0 end
 	ttGeneration = ttGeneration + 1
 	evGen = evGen + 1
 	for i = 1, 8192 do
@@ -7758,7 +8057,7 @@ return false, "missing move", false end
         return false, "leaves the king in check", false
     end
 
-    if fastMode or (candidate.provider == "Claude 6 Gemini Edition" and (tonumber(candidate.depth) or 0) >= 4) then
+    if fastMode or (candidate.provider == "Claude 7 Beast Edition" and (tonumber(candidate.depth) or 0) >= 4) then
         return true, nil, false
     end
 
@@ -7921,7 +8220,7 @@ candidates )
 
 end
 
--- Claude 6 Gemini Edition's own search already ranks the final candidates, so the old second-engine
+-- Claude 7 Beast Edition's own search already ranks the final candidates, so the old second-engine
 -- cross-check is no longer needed. Returning nil skips the extra re-filter at the call site.
 function EngineCore.verifyCandidatePool( board, selectedSide, candidates,
 modeName, cancelCheck )
@@ -8370,7 +8669,7 @@ end
 
 local OpeningBook = {
     enabled = true,
-    repertoireName = "Claude 6 Grandmaster Repertoire",
+    repertoireName = "Claude 7 Beast Repertoire",
     lines = {
         { name = "Caro-Kann: Alien Gambit (Nxf7 sacrifice)", styles = "Alien,Tal,Morphy,Aggressive", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5f7", "e8f7", "g1f3", "e7e6", "f1d3" } },
         { name = "Caro-Kann: Martian Gambit (Ne6 trap)", styles = "Alien,Tal,Aggressive", gambit = true, moves = { "e2e4", "c7c6", "d2d4", "d7d5", "b1c3", "d5e4", "c3e4", "g8f6", "e4g5", "h7h6", "g5e6", "c8e6", "g1f3" } },
@@ -8690,7 +8989,7 @@ serializedCandidates) local candidates = {}
                 depth = serialized.depth,
                 cloud = serialized.cloud == true,
                 planned = true,
-                provider = serialized.provider or "Claude 6 Gemini Edition",
+                provider = serialized.provider or "Claude 7 Beast Edition",
             })
         end
     end
@@ -8717,14 +9016,18 @@ nil, nil end
 
     return candidates, {
         depth = entry.depth or candidates[1].depth or 0,
-        nodes = 0,
-        elapsed = 0,
+        nodes = entry.nodes or 0,
+        elapsed = entry.elapsed or 0,
+        nps = entry.nps or 0,
+        seldepth = entry.seldepth or 0,
+        book = entry.book == true,
         timedOut = false,
         cloud = entry.cloud == true,
         planned = true,
         opening = entry.opening,
+        openingName = entry.opening,
         gambit = entry.gambit,
-        provider = "Claude 6 Gemini (cached)",
+        provider = "Claude 7 Beast (cached)",
     }
 
 end
@@ -8801,6 +9104,11 @@ table.insert(serializedCandidates, serialized) end end
         {
             candidates = serializedCandidates,
             depth = searchInfo and searchInfo.depth or best.depth,
+            nodes = searchInfo and searchInfo.nodes or 0,
+            elapsed = searchInfo and searchInfo.elapsed or 0,
+            nps = searchInfo and searchInfo.nps or 0,
+            seldepth = searchInfo and searchInfo.seldepth or 0,
+            book = (searchInfo and searchInfo.book == true) or false,
             cloud = searchInfo and searchInfo.cloud == true or best.cloud == true,
             opening = searchInfo and searchInfo.opening or nil,
             gambit = searchInfo and searchInfo.gambit or nil,
@@ -8810,7 +9118,7 @@ table.insert(serializedCandidates, serialized) end end
 end
 
 -- ============================================================================
--- Claude 6 Gemini Edition integration: engine glue, pondering, stable premove,
+-- Claude 7 Beast Edition integration: engine glue, pondering, stable premove,
 -- gambit awareness, clock-aware time, input-mismatch recovery, and game recorder.
 -- ============================================================================
 EngineCore.CLAUDE_YIELD_INTERVAL = 0.014
@@ -9133,7 +9441,11 @@ EngineCore.ponderEnabled = false
 EngineCore.premoveEnabled = false
 EngineCore.ponderGeneration = 0
 EngineCore.ponderPositionKey = nil
-EngineCore.premove = { move = nil, uci = nil, tableData = nil }
+EngineCore.premove = { move = nil, uci = nil, vsReplyUci = nil, tableData = nil }
+EngineCore.gameSeed = math.max(1, math.floor((os.clock() * 1000) % 1000000) + 1)
+BoardTracker.onGameReset = function()
+    EngineCore.gameSeed = (EngineCore.gameSeed or 1) + 1
+end
 EngineCore.ponderPlans = {}
 EngineCore.ponderPlanOrder = {}
 
@@ -9181,7 +9493,7 @@ end
 function EngineCore.claudeLinesToCandidates(board, selectedSide, lines, providerOverride)
     local candidates = {}
     local enemy = opposite(selectedSide)
-    local label = providerOverride or "Claude 6 Gemini Edition"
+    local label = providerOverride or "Claude 7 Beast Edition"
 
     for _, line in ipairs(lines or {}) do
         local move = EngineCore.findLegalMoveByUci(board, selectedSide, line.uci)
@@ -9274,6 +9586,7 @@ function EngineCore.claudeSearch(board, selectedSide, options)
         qchecks = options.qchecks,
         singular = options.singular,
         useBook = options.useBook,
+        gameSeed = options.gameSeed or EngineCore.gameSeed,
         alienGambits = options.alienGambits ~= false,
         allowGambitsAnyStyle = (options.allowGambitsAnyStyle == true) or (options.allowGambitsAnyStyle == nil and EngineCore.allowGambitsAnyStyle == true),
         multiPV = options.multiPV or TOP_MOVE_COUNT,
@@ -9372,7 +9685,7 @@ function EngineCore.tacticalEmergencySearch(board, selectedSide, maxPly)
             reply = oppMoves[1],
             score = whiteScore,
             depth = plyDepth,
-            provider = "Claude 6 Gemini (tactical)",
+            provider = "Claude 7 Beast (tactical)",
         })
         if i % 6 == 0 and (os.clock() - sliceStart) > 0.008 then
             task.wait()
@@ -9405,7 +9718,7 @@ function EngineCore.fallbackRootCandidates(board, selectedSide, options)
 
     local candidates = {}
     if result and result.lines and #result.lines > 0 then
-        candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines, "Claude 6 Gemini Edition")
+        candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines, "Claude 7 Beast Edition")
     end
     if #candidates == 0 and not (options.cancelCheck and options.cancelCheck()) then
         candidates = EngineCore.tacticalEmergencySearch(board, selectedSide, 2)
@@ -9419,7 +9732,7 @@ function EngineCore.ponderKey(board, side, modeName)
         .. tostring(EngineCore.enginePreference) .. ":" .. tostring(EngineCore.eloSkill)
 end
 
-function EngineCore.storePonderPlan(board, side, modeName, candidates, depth, opening, gambit)
+function EngineCore.storePonderPlan(board, side, modeName, candidates, depth, opening, gambit, nodes, elapsed)
     local serialized = {}
     for _, candidate in ipairs(candidates) do
         local entry = EngineCore.serializeCandidate(candidate)
@@ -9441,7 +9754,7 @@ function EngineCore.storePonderPlan(board, side, modeName, candidates, depth, op
             EngineCore.ponderPlans[table.remove(EngineCore.ponderPlanOrder, 1)] = nil
         end
     end
-    EngineCore.ponderPlans[key] = { candidates = serialized, depth = depth, opening = opening, gambit = gambit }
+    EngineCore.ponderPlans[key] = { candidates = serialized, depth = depth, nodes = nodes or 0, elapsed = elapsed or 0, opening = opening, gambit = gambit }
 end
 
 local baseGetPlannedAnalysis = EngineCore.getPlannedAnalysis
@@ -9454,14 +9767,15 @@ function EngineCore.getPlannedAnalysis(board, selectedSide, modeName)
         if #list > 0 then
             return list, {
                 depth = entry.depth or 0,
-                nodes = 0,
-                elapsed = 0,
+                nodes = entry.nodes or 0,
+                elapsed = entry.elapsed or 0,
                 timedOut = false,
                 planned = true,
                 pondered = true,
                 opening = entry.opening,
+                openingName = entry.opening,
                 gambit = entry.gambit,
-                provider = "Claude 6 Gemini (pondered)",
+                provider = "Claude 7 Beast (pondered)",
             }
         end
     end
@@ -9485,7 +9799,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
             elapsed = os.clock() - startedAt,
             timedOut = false,
             cancelled = true,
-            provider = "Claude 6 Gemini Edition",
+            provider = "Claude 7 Beast Edition",
         }
     end
 
@@ -9493,10 +9807,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         return cancelledResult(0)
     end
 
-    local bookCandidates, bookInfo = OpeningBook.findCandidates(board, selectedSide)
-    if bookCandidates then
-        return bookCandidates, bookInfo
-    end
+    local _, bookInfo = OpeningBook.findCandidates(board, selectedSide)
 
     local plannedCandidates, plannedInfo = EngineCore.getPlannedAnalysis(
         board,
@@ -9520,7 +9831,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
 
     local style = EngineCore.enginePreference
     local isRemoteOn = EngineCore.remoteEngineEnabled == true
-    local phaseText = (isRemoteOn and "Claude 7 Remote (" or "Claude 6.0 (") .. style .. ") searching"
+    local phaseText = (isRemoteOn and "Claude 7 Remote (" or "Claude 7.0 (") .. style .. ") searching"
     local hardLimit, softLimit = mode.timeLimit, mode.softLimit
     local myClock = selectedSide == "white" and BoardTracker.lastWhiteClock or BoardTracker.lastBlackClock
     local isBulletQuick = (modeName == "Instant") or (type(myClock) == "number" and myClock > 0 and myClock < 25)
@@ -9573,6 +9884,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         singular = mode.singular,
         multiPV = lineCount,
         style = style,
+        gameSeed = EngineCore.gameSeed,
         yieldEvery = isBulletQuick and 0.015 or nil,
         yieldMin = isBulletQuick and 0.010 or nil,
         yieldMax = isBulletQuick and 0.024 or nil,
@@ -9585,7 +9897,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
                 depth = snapshot.depth,
                 nodes = snapshot.nodes,
                 elapsed = snapshot.elapsed,
-                provider = "Claude 6.0",
+                provider = "Claude 7.0",
                 phase = phaseText,
                 thinking = true,
             })
@@ -9596,14 +9908,14 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         return cancelledResult(result and result.nodes or 0)
     end
 
-    local provider = (result and result.remote) and "Claude 7 Remote" or "Claude 6 Gemini Edition"
+    local provider = (result and result.remote) and "Claude 7 Remote" or "Claude 7 Beast Edition"
     local candidates = {}
     if result and result.lines and #result.lines > 0 then
         candidates = EngineCore.claudeLinesToCandidates(board, selectedSide, result.lines, provider)
     end
 
     if result and result.error then
-        warn("[Claude 6 Gemini] search error: " .. tostring(result.error))
+        warn("[Claude 7 Beast] search error: " .. tostring(result.error))
     end
 
     local neededLines = math.min(lineCount, #rootMoves)
@@ -9630,7 +9942,7 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
             qchecks = mode.qchecks, singular = mode.singular, cancelCheck = cancelCheck,
         })
         if retry and retry.lines and #retry.lines > 0 then
-            local retryProvider = retry.remote and "Claude 7 Remote" or "Claude 6 Gemini Edition"
+            local retryProvider = retry.remote and "Claude 7 Remote" or "Claude 7 Beast Edition"
             local again = EngineCore.claudeLinesToCandidates(board, selectedSide, retry.lines, retryProvider)
             if #again > #candidates then
                 candidates, result, provider = again, retry, retryProvider
@@ -9643,25 +9955,29 @@ local function searchTopMoves(board, selectedSide, modeName, progressCallback, c
         local tactical = EngineCore.tacticalEmergencySearch(board, selectedSide, 2)
         if #tactical > 0 then
             candidates = tactical
-            provider = tactical[1].provider or "Claude 6 Gemini (tactical)"
+            provider = tactical[1].provider or "Claude 7 Beast (tactical)"
         end
     end
 
+    local resolvedOpening = (result and result.opening) or (bookInfo and bookInfo.opening) or nil
     local info = {
         depth = result and result.depth or 0,
         nodes = result and result.nodes or 0,
         elapsed = os.clock() - startedAt,
         timedOut = result ~= nil and result.timedOut == true,
         provider = provider,
-        engine = "Claude 6 Gemini Edition",
+        engine = "Claude 7 Beast Edition",
         style = style,
         nps = result and result.nps or 0,
-        opening = result and result.opening or nil,
-        gambit = result and result.gambit or nil,
-        gambitPlayed = result and result.gambitPlayed or nil,
+        seldepth = result and result.seldepth or 0,
+        book = (result and result.book == true) or false,
+        opening = resolvedOpening,
+        openingName = resolvedOpening,
+        gambit = (result and result.gambit) or (bookInfo and bookInfo.gambit) or nil,
+        gambitPlayed = (result and result.gambitPlayed == true) or false,
     }
 
-    if not cancelled() and (provider == "Claude 6 Gemini Edition" or provider == "Claude 7 Remote") then
+    if not cancelled() and (provider == "Claude 7 Beast Edition" or provider == "Claude 7 Remote") then
         EngineCore.rememberAnalysis(
             board,
             selectedSide,
@@ -9766,10 +10082,13 @@ end
 
 function EngineCore.clearPremove()
     local pm = EngineCore.premove
-    if pm.move then
-        pm.move, pm.uci = nil, nil
+    if pm.move or pm.uci or pm.vsReplyUci then
+        pm.move, pm.uci, pm.vsReplyUci = nil, nil, nil
         if EngineCore.refreshPremoveArrow then
             pcall(EngineCore.refreshPremoveArrow)
+        end
+        if EngineCore.onPremoveChanged then
+            pcall(EngineCore.onPremoveChanged, nil, nil)
         end
         pm.tableData = nil
     end
@@ -9820,9 +10139,9 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
     local opponent = opposite(side)
     local fenP1 = EngineCore.boardToFen(board, opponent)
     local style = EngineCore.enginePreference
-    local rounds = { { 0.35, 0.20 }, { 0.85, 0.48 }, { 1.65, 1.00 } }
-
+    local rounds = { { 0.18, 0.09 }, { 0.45, 0.25 }, { 1.15, 0.65 } }
     local smooth, committed, committedMiss, challenger, challengerRounds = {}, nil, 0, nil, 0
+    local committedConditionalVs = nil
 
     for roundIdx, round in ipairs(rounds) do
         if not ponderAlive() then return end
@@ -9830,7 +10149,8 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
         local oppResult = EngineCore.claudeSearch(board, opponent, {
             fen = fenP1,
             timeLimit = round[1], softLimit = round[2],
-            multiPV = 3, style = "Normal", useBook = false,
+            multiPV = 3, style = "Normal", useBook = (roundIdx == 1),
+            gameSeed = EngineCore.gameSeed,
             easyMinDepth = 0, qchecks = false, singular = false,
             background = true,
             cancelCheck = cancelled,
@@ -9860,15 +10180,16 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
         local covered = 0
         for index, reply in ipairs(replies) do
             if index > maxReplies or not ponderAlive() then break end
-            task.wait(0.06)
+            task.wait(0.02)
             if not ponderAlive() then return end
             local fenC = Claude1.applyMove(fenP1, reply.uci)
             if fenC then
                 local result = EngineCore.claudeSearch(nil, side, {
                     fen = fenC,
-                    timeLimit = round[1] * 0.8, softLimit = round[2] * 0.7,
-                    multiPV = TOP_MOVE_COUNT, style = style, useBook = false,
-                    easyMinDepth = 0, qchecks = (roundIdx >= 3), singular = false,
+                    timeLimit = round[1] * 0.85, softLimit = round[2] * 0.75,
+                    multiPV = TOP_MOVE_COUNT, style = style, useBook = (roundIdx == 1),
+                    gameSeed = EngineCore.gameSeed,
+                    easyMinDepth = 0, qchecks = (roundIdx >= 2), singular = false,
                     background = true,
                     cancelCheck = cancelled,
                     yieldEvery = 0.0014,
@@ -9884,7 +10205,7 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
                         local boardC = replyMove._nextBoard or applyMove(board, replyMove)
                         local candidates = EngineCore.claudeLinesToCandidates(boardC, side, result.lines)
                         if #candidates > 0 then
-                            EngineCore.storePonderPlan(boardC, side, modeName, candidates, result.depth, result.opening, result.gambit)
+                            EngineCore.storePonderPlan(boardC, side, modeName, candidates, result.depth, result.opening, result.gambit, result.nodes, result.elapsed)
                         end
                     end
                 end
@@ -9922,15 +10243,15 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
                     bestUci, bestValue = uci, value
                 end
             end
-            local strong = bestUci ~= nil and covered >= 0.70 and bestValue >= 0.75
+            local strong = bestUci ~= nil and covered >= 0.55 and bestValue >= 0.62
 
             local pm = EngineCore.premove
-            local previous = pm.uci
-            if committed then
+            local previous, prevVs = pm.uci, pm.vsReplyUci
+            if committed and not committedConditionalVs then
                 local current = smooth[committed] or 0
-                if current >= 0.55 and covered >= 0.55 then
+                if current >= 0.50 and covered >= 0.50 then
                     committedMiss = 0
-                    if strong and current < 0.70 and bestUci ~= committed and bestValue >= current + 0.25 then
+                    if strong and current < 0.65 and bestUci ~= committed and bestValue >= current + 0.22 then
                         if challenger == bestUci then
                             challengerRounds = challengerRounds + 1
                         else
@@ -9938,6 +10259,7 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
                         end
                         if challengerRounds >= 2 then
                             committed, challenger, challengerRounds = bestUci, nil, 0
+                            committedConditionalVs = nil
                         end
                     else
                         challenger, challengerRounds = nil, 0
@@ -9948,28 +10270,49 @@ function EngineCore.ponderOpponentTurn(generation, tableData, board, side, modeN
                         committed = nil
                     end
                 end
+            elseif committedConditionalVs then
+                committed = nil
+                committedConditionalVs = nil
             end
             if not committed and strong then
                 committed, committedMiss, challenger, challengerRounds = bestUci, 0, nil, 0
+                committedConditionalVs = nil
+            end
+
+            -- Expected-reply conditional premove fallback when opponent replies diverge cleanly
+            local vsReplyUci = nil
+            if not committed and analysed[1] and analysed[1].reply and (analysed[1].reply.weight or 0) >= 0.28 and analysed[1].lines[1] then
+                committed = analysed[1].lines[1].uci
+                vsReplyUci = EngineCore.normalizeCastlingUci(board, opponent, analysed[1].reply.uci)
+                committedConditionalVs = vsReplyUci
             end
 
             if committed then
                 local arrowMove = EngineCore.uciToArrowMove(committed, board, side)
                 local piece = board[arrowMove.fromRank] and board[arrowMove.fromRank][arrowMove.fromFile]
                 if piece and piece.color == side then
-                    pm.move, pm.uci, pm.tableData = arrowMove, EngineCore.normalizeCastlingUci(board, side, committed), tableData
+                    pm.move = arrowMove
+                    pm.uci = EngineCore.normalizeCastlingUci(board, side, committed)
+                    pm.vsReplyUci = vsReplyUci
+                    pm.tableData = tableData
                 else
                     committed = nil
+                    pm.vsReplyUci = nil
                 end
             end
             if not committed then
-                pm.move, pm.uci = nil, nil
+                pm.move, pm.uci, pm.vsReplyUci = nil, nil, nil
             end
-            if pm.uci ~= previous and EngineCore.refreshPremoveArrow then
-                pcall(EngineCore.refreshPremoveArrow)
+            if (pm.uci ~= previous or pm.vsReplyUci ~= prevVs) then
+                if EngineCore.refreshPremoveArrow then
+                    pcall(EngineCore.refreshPremoveArrow)
+                end
+                if EngineCore.onPremoveChanged then
+                    pcall(EngineCore.onPremoveChanged, pm.uci, pm.vsReplyUci)
+                end
             end
         end
-        task.wait(0.10)
+        task.wait(0.06)
     end
 end
 
@@ -9987,7 +10330,7 @@ function EngineCore.onOpponentTurn(tableData, board, positionKey, side, modeName
         end
         local ok, err = pcall(EngineCore.ponderOpponentTurn, generation, tableData, board, side, modeName)
         if not ok then
-            warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
+            warn("[Claude 7 Beast] ponder error: " .. tostring(err))
         end
     end)
 end
@@ -10026,7 +10369,7 @@ function EngineCore.ponderPredicted(generation, board, best, side, modeName)
         if result and result.lines and #result.lines > 0 and not result.cancelled then
             local candidates = EngineCore.claudeLinesToCandidates(boardC, side, result.lines)
             if #candidates > 0 then
-                EngineCore.storePonderPlan(boardC, side, modeName, candidates, result.depth, result.opening, result.gambit)
+                EngineCore.storePonderPlan(boardC, side, modeName, candidates, result.depth, result.opening, result.gambit, result.nodes, result.elapsed)
             end
         end
         task.wait(0.08)
@@ -10050,7 +10393,7 @@ function EngineCore.afterFinalDisplay(board, tableData, candidates, searchInfo, 
         end
         local ok, err = pcall(EngineCore.ponderPredicted, generation, board, best, side, modeName)
         if not ok then
-            warn("[Claude 6 Gemini] ponder error: " .. tostring(err))
+            warn("[Claude 7 Beast] ponder error: " .. tostring(err))
         end
     end)
 end
@@ -10102,7 +10445,7 @@ function EngineCore.copyGameLog()
     if #EngineCore.gameLog == 0 then
         return false, 0
     end
-    local text = "Claude 6 Gemini Edition (Chess Club) game log\n" .. table.concat(EngineCore.gameLog, "\n")
+    local text = "Claude 7 Beast Edition (Chess Club) game log\n" .. table.concat(EngineCore.gameLog, "\n")
     local copied = MobileSupport.tryCopyText(text)
     return copied and true or false, #EngineCore.gameLog
 end
@@ -10565,12 +10908,16 @@ function EngineCore.clearRanked2DOverlay()
     end
 end
 
-function EngineCore.hideRankedMoveArrows() for _, entry in
-ipairs(EngineCore.rankedArrows) do if entry.beam then entry.beam.Enabled
-= false end end
-
+function EngineCore.hideRankedMoveArrows()
+    for _, entry in ipairs(EngineCore.rankedArrows) do
+        if entry.beam then
+            entry.beam.Enabled = false
+        end
+        if entry.billboard then
+            entry.billboard.Enabled = false
+        end
+    end
     EngineCore.clearRanked2DOverlay()
-
 end
 
 function EngineCore.isGuiObjectVisibleOnScreen(object) if
@@ -10781,13 +11128,15 @@ function EngineCore.create2DRankedArrow(index, fromSquare, toSquare, color)
     ringStroke.Parent = ring
 
     if premove then
-        local pill = arrowFrame(overlay, "ArrowPremoveTag", endPosition + Vector2.new(0, -square * 0.50), math.max(54, square * 1.2), 16, 0, color, 0.05, z + 4)
+        local pm = EngineCore.premove
+        local pmText = (pm and pm.vsReplyUci) and ("PRE vs " .. pm.vsReplyUci) or "PREMOVE"
+        local pill = arrowFrame(overlay, "ArrowPremoveTag", endPosition + Vector2.new(0, -square * 0.50), math.max(60, #pmText * 6.4 + 12), 16, 0, color, 0.05, z + 4)
         roundFrame(pill)
         local label = Instance.new("TextLabel")
         label.BackgroundTransparency = 1
         label.Size = UDim2.fromScale(1, 1)
         label.Font = Enum.Font.GothamBold
-        label.Text = "PREMOVE"
+        label.Text = pmText
         label.TextColor3 = Color3.new(1, 1, 1)
         label.TextSize = 9
         label.ZIndex = z + 5
@@ -10834,6 +11183,47 @@ function EngineCore.drawPremoveArrow(tableData)
             entry.finish.Position = endPosition
             entry.beam.Color = ColorSequence.new(EngineCore.PREMOVE_COLOR)
             entry.beam.Enabled = true
+
+            local pmText = pm.vsReplyUci and ("PRE vs " .. pm.vsReplyUci) or "PREMOVE"
+            local bb = entry.billboard
+            if not bb or not bb.Parent then
+                bb = Instance.new("BillboardGui")
+                bb.Name = "PremoveTagBillboard"
+                bb.AlwaysOnTop = true
+                bb.StudsOffset = Vector3.new(0, 1.35, 0)
+                bb.Adornee = entry.finish
+                bb.Parent = entry.finish
+                local bg = Instance.new("Frame")
+                bg.Name = "Pill"
+                bg.Size = UDim2.fromScale(1, 1)
+                bg.BackgroundColor3 = Color3.fromRGB(28, 16, 18)
+                bg.BackgroundTransparency = 0.08
+                bg.BorderSizePixel = 0
+                bg.Parent = bb
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(1, 0)
+                corner.Parent = bg
+                local stroke = Instance.new("UIStroke")
+                stroke.Color = EngineCore.PREMOVE_COLOR
+                stroke.Thickness = 1.6
+                stroke.Parent = bg
+                local lbl = Instance.new("TextLabel")
+                lbl.Name = "Label"
+                lbl.Size = UDim2.fromScale(1, 1)
+                lbl.BackgroundTransparency = 1
+                lbl.Font = Enum.Font.GothamBold
+                lbl.TextColor3 = Color3.new(1, 1, 1)
+                lbl.TextSize = 11
+                lbl.Parent = bg
+                entry.billboard = bb
+            end
+            local pillW = math.max(66, #pmText * 6.8 + 14)
+            bb.Size = UDim2.fromOffset(pillW, 18)
+            local lbl = bb:FindFirstChild("Pill") and bb.Pill:FindFirstChild("Label")
+            if lbl then
+                lbl.Text = pmText
+            end
+            bb.Enabled = true
         end
     end
 
@@ -10881,49 +11271,51 @@ end
 
 function EngineCore.showRankedMoveArrows(tableData, candidates)
     EngineCore.hideRankedMoveArrows()
-    if not arrowEnabled or not tableData then
+    if not tableData then
         return
     end
 
     EngineCore.ensureRankedArrowObjects()
-    candidates = candidates or {}
-    local colors = { THEME.success, THEME.accent2, THEME.warning }
-    local multi = EngineCore.multiArrowEnabled and not EngineCore.bestMoveOnly
-    local limit = multi and math.min(TOP_MOVE_COUNT, #candidates) or math.min(1, #candidates)
+    if arrowEnabled then
+        candidates = candidates or {}
+        local colors = { THEME.success, THEME.accent2, THEME.warning }
+        local multi = EngineCore.multiArrowEnabled and not EngineCore.bestMoveOnly
+        local limit = multi and math.min(TOP_MOVE_COUNT, #candidates) or math.min(1, #candidates)
 
-    for index = 1, limit do
-        local candidate = candidates[index]
-        local move = candidate and candidate.move
-        local entry = EngineCore.rankedArrows[index]
-        if move and entry then
-            local fromName, toName = EngineCore.resolveArrowSquares(move, lastBoard)
-            if fromName and toName and fromName ~= toName then
-                local color = colors[index]
+        for index = 1, limit do
+            local candidate = candidates[index]
+            local move = candidate and candidate.move
+            local entry = EngineCore.rankedArrows[index]
+            if move and entry then
+                local fromName, toName = EngineCore.resolveArrowSquares(move, lastBoard)
+                if fromName and toName and fromName ~= toName then
+                    local color = colors[index]
 
-                -- 3D beams for ranked arrows (the single best-move beam is drawn by showMoveEffects)
-                if multi then
-                    local startPosition = squareTopPosition(tableData.squares[fromName])
-                    local endPosition = squareTopPosition(tableData.squares[toName])
-                    if startPosition and endPosition then
-                        entry.start.Position = startPosition
-                        entry.finish.Position = endPosition
-                        entry.beam.Color = ColorSequence.new(color)
-                        entry.beam.Enabled = true
+                    -- 3D beams for ranked arrows (the single best-move beam is drawn by showMoveEffects)
+                    if multi then
+                        local startPosition = squareTopPosition(tableData.squares[fromName])
+                        local endPosition = squareTopPosition(tableData.squares[toName])
+                        if startPosition and endPosition then
+                            entry.start.Position = startPosition
+                            entry.finish.Position = endPosition
+                            entry.beam.Color = ColorSequence.new(color)
+                            entry.beam.Enabled = true
+                        end
                     end
-                end
 
-                EngineCore.create2DRankedArrow(
-                    index,
-                    find2DBoardSquare(fromName),
-                    find2DBoardSquare(toName),
-                    color
-                )
+                    EngineCore.create2DRankedArrow(
+                        index,
+                        find2DBoardSquare(fromName),
+                        find2DBoardSquare(toName),
+                        color
+                    )
+                end
             end
         end
+        EngineCore.drawOpeningTag(tableData)
     end
 
     EngineCore.drawPremoveArrow(tableData)
-    EngineCore.drawOpeningTag(tableData)
 end
 
 local function showMoveEffects(tableData, move)
@@ -10983,7 +11375,7 @@ local function showMoveEffects(tableData, move)
 end
 
 -- ============================================================================
--- Claude 6 Gemini Edition (Chess Club): Pure-Luau FEN/SAN/2D Overlay Helpers,
+-- Claude 7 Beast Edition (Chess Club): Pure-Luau FEN/SAN/2D Overlay Helpers,
 -- Docked Live 2D Eval Bar, FairPlay Layer, ReviewAnimator, & Stockfish ReviewSystem
 -- ============================================================================
 do
@@ -11480,7 +11872,7 @@ do
 end
 
 -- ============================================================================
--- Claude 6 Gemini Edition: FairPlay Layer, ReviewAnimator, & Stockfish ReviewSystem
+-- Claude 7 Beast Edition: FairPlay Layer, ReviewAnimator, & Stockfish ReviewSystem
 -- ============================================================================
 do
     local FairPlay = {
@@ -12348,7 +12740,7 @@ do
         elseif mode == "Lichess" then
             return "LICHESS"
         elseif mode == "Local" then
-            return "LOCAL C6"
+            return "LOCAL C7"
         end
         return "AUTO (SF/LI)"
     end
@@ -12577,7 +12969,7 @@ do
                 move = string.lower(moveToCoordinates(c.move)),
                 depth = depth or c.depth or 8,
                 pv = c.line,
-                source = "Claude 6.0 Local",
+                source = "Claude 7.0 Local",
             }
             local hubScore = tonumber(c.score) or 0
             if math.abs(hubScore) >= MATE_SCORE - 256 then
@@ -12684,7 +13076,7 @@ do
                 move = string.lower(line.uci),
                 depth = depthVal or line.depth or 0,
                 pv = line.pv,
-                source = "Claude 6.0 Local",
+                source = "Claude 7.0 Local",
             }
             if math.abs(line.score) > 29700 then
                 local n = math.max(1, math.ceil((30000 - math.abs(line.score)) / 2))
@@ -12700,7 +13092,7 @@ do
             if not only and #res.lines >= 2 and ReviewSystem.secondCache[fen] == nil then
                 ReviewSystem.secondCache[fen] = ReviewSystem.apiDataToWhiteScore(lineToApi(res.lines[2], res.depth))
             end
-            return primary, "Claude 6.0 Local"
+            return primary, "Claude 7.0 Local"
         end
         return nil
     end
@@ -13877,7 +14269,7 @@ createButton(MobileSupport.settingsPanel, "RankedArrowSwitch", "TOP 3 ARROWS: OF
 MobileSupport.resetPositionButton = createButton(MobileSupport.settingsPanel, "ResetPosition", "RESET WINDOW", UDim2.new(0.5, 6, 0, 188), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 createButton(MobileSupport.settingsPanel, "BestOnlySwitch", "BEST MOVE ONLY: OFF", UDim2.fromOffset(12, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
 createButton(MobileSupport.settingsPanel, "PonderSwitch", "PONDER: OFF", UDim2.new(0.5, 6, 0, 232), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
-createButton(MobileSupport.settingsPanel, "PremoveSwitch", "PREMOVE: needs Ponder", UDim2.fromOffset(12, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
+createButton(MobileSupport.settingsPanel, "PremoveSwitch", "PREMOVE: OFF", UDim2.fromOffset(12, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface2)
 createButton(MobileSupport.settingsPanel, "NewGameSwitch", "NEW GAME (CLEAR MEMORY)", UDim2.new(0.5, 6, 0, 276), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
 createButton(MobileSupport.settingsPanel, "CopyLogSwitch", "COPY GAME LOG", UDim2.fromOffset(12, 320), UDim2.new(0.5, -18, 0, 36), THEME.accent2)
 createButton(MobileSupport.settingsPanel, "ClearLogSwitch", "CLEAR GAME LOG", UDim2.new(0.5, 6, 0, 320), UDim2.new(0.5, -18, 0, 36), THEME.surface3)
@@ -13919,7 +14311,7 @@ MobileSupport.modeInfoPanel = createPanel(MobileSupport.settingsPage, "ModeInfo"
 MobileSupport.modeInfoText = createLabel(
     MobileSupport.modeInfoPanel,
     "ModeInfoText",
-    "CLAUDE 6 ENGINE • ProbCut + History Leaf Pruning + 32K Incremental Pawn Hash + Precomputed Tables\nINSTANT / BLITZ / DEEP • high-NPS iterative deepening with Grandmaster depth\nSTYLE • 13 styles (Normal + all styles can play gambits when enabled)\nFAIR PLAY • advisory-only natural think pacing + bounded candidate variance (Off = max strength)\nLIVE & POST-GAME REVIEW + EVAL BAR • Auto (SF/LI/Local) + docked 2D eval bar + ! / !! anims\nBOOK • 210+ named opening lines incl. Alien, Martian, Danish, Halloween & Englund gambits",
+    "CLAUDE 7 BEAST • Staged Picker + Recapture/Passed Ext + Threat Eval + Endgame Scaling + Precomputed Tables\nINSTANT / BLITZ / DEEP • high-NPS iterative deepening with Grandmaster depth\nSTYLE • 13 styles (Normal + all styles can play gambits when enabled)\nFAIR PLAY • advisory-only natural think pacing + bounded candidate variance (Off = max strength)\nLIVE & POST-GAME REVIEW + EVAL BAR • Auto (SF/LI/Local) + docked 2D eval bar + ! / !! anims\nBOOK • 280+ named opening lines incl. gambits, traps & cross-game variety",
     UDim2.fromOffset(13, 8), UDim2.new(1, -26, 1, -16), 11, THEME.muted, Enum.Font.Gotham
 )
 MobileSupport.modeInfoText.TextWrapped = true
@@ -14149,6 +14541,18 @@ MobileSupport.staleSuggestionWarningShown = false
 local function setStatus(text, color)
     MobileSupport.footerStatus.Text = text
     MobileSupport.footerStatus.TextColor3 = color or THEME.muted
+end
+
+EngineCore.onPremoveChanged = function(uci, vsReplyUci)
+    if not (HUB.alive() and EngineCore.premoveEnabled and EngineCore.ponderEnabled) then
+        return
+    end
+    if uci and not analyzing then
+        setStatus(
+            "Premove prepared: " .. tostring(uci) .. (vsReplyUci and (" (if " .. tostring(vsReplyUci) .. ")") or " (universal)"),
+            EngineCore.PREMOVE_COLOR
+        )
+    end
 end
 
 function MobileSupport.clearSuggestionWatch(keepBadge)
@@ -15136,7 +15540,7 @@ local function displayCandidates(board, tableData, candidates, searchInfo)
         and THEME.warning
         or THEME.success
 
-    if EngineCore.ReviewSystem and searchInfo and searchInfo.provider == "Claude 6 Gemini Edition" then
+    if EngineCore.ReviewSystem and searchInfo and searchInfo.provider == "Claude 7 Beast Edition" then
         EngineCore.ReviewSystem.seedFromCandidates(EngineCore.boardToFen(board, displaySide), displaySide, EngineCore.fullCandidates or candidates, searchInfo.depth)
     end
     if EngineCore.recordAnalysis then
@@ -15280,7 +15684,7 @@ local function runAnalysis(generation)
     screenGui:SetAttribute("LastDetectedFEN", detectedFen)
     screenGui:SetAttribute("LastMappedPieceCount", diagnostics.mappedPieces or 0)
     print(
-        "[Claude 6 Gemini] Accepted board:",
+        "[Claude 7 Beast] Accepted board:",
         diagnostics.source or "unknown",
         "pieces:", diagnostics.mappedPieces or 0,
         "stable scans:", diagnostics.stableScans or 0,
@@ -15429,7 +15833,7 @@ local function runAnalysis(generation)
 
         local depthText = (progressInfo.depth or 0) > 0 and (" • depth " .. tostring(progressInfo.depth)) or ""
         local nodeText = (progressInfo.nodes or 0) > 0 and (" • " .. tostring(progressInfo.nodes) .. " nodes") or ""
-        MobileSupport.analyzeButton.Text = (progressInfo.provider or "CLAUDE 6.0") .. " THINKING..."
+        MobileSupport.analyzeButton.Text = (progressInfo.provider or "CLAUDE 7.0") .. " THINKING..."
         setStatus((progressInfo.phase or "Searching for a stronger move") .. depthText .. nodeText, THEME.accent2)
     end
 
@@ -15535,7 +15939,9 @@ local function runAnalysis(generation)
             setStatus(
                 "Opening repertoire hit: "
                     .. (searchInfo.openingName or OpeningBook.repertoireName)
-                    .. (fpBookDelay > 0.02 and string.format(" (Fair Play %.1fs).", fpBookDelay) or " — instant book move."),
+                    .. (fpBookDelay > 0.02
+                        and string.format(" (Fair Play %.1fs • depth %d • %d nodes).", fpBookDelay, tonumber(searchInfo.depth) or 0, tonumber(searchInfo.nodes) or 0)
+                        or string.format(" • depth %d • %d nodes • %.2fs", tonumber(searchInfo.depth) or 0, tonumber(searchInfo.nodes) or 0, tonumber(searchInfo.elapsed) or 0)),
                 THEME.success
             )
             finishAnalysisButton(generation)
@@ -15548,7 +15954,7 @@ local function runAnalysis(generation)
             cancelCheck = analysisCancelled,
         })
         searchInfo.book = false
-        searchInfo.provider = (filteredCandidates[1] and filteredCandidates[1].provider) or "Claude 6 Gemini Edition"
+        searchInfo.provider = (filteredCandidates[1] and filteredCandidates[1].provider) or "Claude 7 Beast Edition"
     end
 
     local fastSafety = (analysisMode == "Instant") or (type(analysisClock) == "number" and analysisClock > 0 and analysisClock < 35)
@@ -15577,7 +15983,7 @@ local function runAnalysis(generation)
         if #recoverySafe > 0 then
             safeCandidates = recoverySafe
             searchInfo = searchInfo or {}
-            searchInfo.provider = (recoverySafe[1] and recoverySafe[1].provider) or "Claude 6 Gemini Edition"
+            searchInfo.provider = (recoverySafe[1] and recoverySafe[1].provider) or "Claude 7 Beast Edition"
             searchInfo.recovered = true
         end
     end
@@ -15722,7 +16128,7 @@ local function startAnalysis()
             MobileSupport.analyzeButton.Active = true
             MobileSupport.analyzeButton.Text = "ANALYZE NEAREST BOARD"
             setStatus("Script error: " .. tostring(errorMessage), THEME.danger)
-            warn("[Claude 6 Gemini]", errorMessage)
+            warn("[Claude 7 Beast]", errorMessage)
         end
     end)
 end
@@ -15785,7 +16191,7 @@ local function cycleEnginePreference()
     EngineCore.enginePreference = order[currentIndex]
     updateEnginePreferenceButton()
     lastAnalyzedSignature = nil
-    local description = Claude1.STYLE_INFO[EngineCore.enginePreference] or "Claude 6 Gemini Edition"
+    local description = Claude1.STYLE_INFO[EngineCore.enginePreference] or "Claude 7 Beast Edition"
     setStatus("Engine set to " .. description, THEME.accent2)
 end
 
@@ -15867,13 +16273,9 @@ local function updateClaudeButtons()
     panel.PonderSwitch.Text = EngineCore.ponderEnabled and "PONDER: ON" or "PONDER: OFF"
     panel.PonderSwitch.BackgroundColor3 = EngineCore.ponderEnabled and THEME.success or THEME.surface2
     local premoveOn = EngineCore.premoveEnabled and EngineCore.ponderEnabled
-    if not EngineCore.ponderEnabled then
-        panel.PremoveSwitch.Text = "PREMOVE: needs Ponder"
-    else
-        panel.PremoveSwitch.Text = premoveOn and "PREMOVE: ON" or "PREMOVE: OFF"
-    end
+    panel.PremoveSwitch.Text = premoveOn and "PREMOVE: ON" or "PREMOVE: OFF"
     panel.PremoveSwitch.BackgroundColor3 = premoveOn and EngineCore.PREMOVE_COLOR or THEME.surface2
-    panel.PremoveSwitch.TextTransparency = EngineCore.ponderEnabled and 0 or 0.45
+    panel.PremoveSwitch.TextTransparency = 0
 
     local fpMode = EngineCore.FairPlay and EngineCore.FairPlay.mode or "Off"
     panel.FairPlaySwitch.Text = "FAIR PLAY: " .. string.upper(fpMode)
@@ -16009,7 +16411,7 @@ end)
 MobileSupport.settingsPanel.FairPlayTestSwitch.Activated:Connect(function()
     local res = EngineCore.FairPlay.runSelfTest()
     setStatus(res.summary, res.passed and THEME.success or THEME.danger)
-    print("[Claude 6 FairPlay Test]", res.summary)
+    print("[Claude 7 FairPlay Test]", res.summary)
 end)
 
 if MobileSupport.remoteUrlBox then
@@ -16096,19 +16498,38 @@ MobileSupport.settingsPanel.PonderSwitch.Activated:Connect(function()
 end)
 
 MobileSupport.settingsPanel.PremoveSwitch.Activated:Connect(function()
-    if not EngineCore.ponderEnabled then
-        setStatus("Turn Ponder on first — premove needs it.", THEME.warning)
-        return
-    end
     EngineCore.premoveEnabled = not EngineCore.premoveEnabled
-    if not EngineCore.premoveEnabled then
+    local autoPondered = false
+    if EngineCore.premoveEnabled then
+        if not EngineCore.ponderEnabled then
+            EngineCore.ponderEnabled = true
+            EngineCore.ponderPositionKey = nil
+            autoPondered = true
+        end
+    else
         EngineCore.clearPremove()
     end
     updateClaudeButtons()
-    setStatus(
-        EngineCore.premoveEnabled and "Premove on: a red dashed arrow shows the move to prepare." or "Premove off.",
-        THEME.accent2
-    )
+    if EngineCore.premoveEnabled then
+        setStatus(
+            autoPondered
+                and "Premove ON (Ponder auto-enabled): red dashed arrow shows the move to prepare."
+                or "Premove ON: red dashed arrow shows the move to prepare.",
+            THEME.accent2
+        )
+        local tData = EngineCore.premove.tableData or lastTableData or findNearestChessTable()
+        if tData and aiEnabled and not EngineCore.spectateMode and not analyzing
+            and BoardTracker.lastSnapshot and BoardTracker.confirmedTurn and BoardTracker.confirmedTurn ~= selectedSide then
+            local b = readBoard(tData)
+            if b then
+                local pKey = EngineCore.positionKey(tData, b, BoardTracker.confirmedTurn)
+                EngineCore.ponderPositionKey = nil
+                EngineCore.onOpponentTurn(tData, b, pKey, selectedSide, engineMode)
+            end
+        end
+    else
+        setStatus("Premove OFF.", THEME.accent2)
+    end
 end)
 
 MobileSupport.settingsPanel.NewGameSwitch.Activated:Connect(function()
@@ -16116,6 +16537,7 @@ MobileSupport.settingsPanel.NewGameSwitch.Activated:Connect(function()
     EngineCore.cancelPonder(true)
     EngineCore.ponderPlans, EngineCore.ponderPlanOrder = {}, {}
     EngineCore.analysisPlanCache, EngineCore.analysisPlanOrder = {}, {}
+    EngineCore.gameSeed = (EngineCore.gameSeed or 1) + 1
     lastAnalyzedSignature = nil
     if EngineCore.ReviewSystem then
         EngineCore.ReviewSystem.clearLiveVisuals(true)
@@ -16123,7 +16545,7 @@ MobileSupport.settingsPanel.NewGameSwitch.Activated:Connect(function()
     if not Claude1.isRunning() then
         Claude1.clearHash()
     end
-    setStatus("Claude 6 Gemini Edition memory cleared for a new game.", THEME.accent2)
+    setStatus("Claude 7 Beast Edition memory cleared for a new game.", THEME.accent2)
 end)
 
 MobileSupport.settingsPanel.CopyLogSwitch.Activated:Connect(function()
@@ -16148,6 +16570,9 @@ MobileSupport.settingsPanel.RankedArrowSwitch.Activated:Connect(function()
     if lastCandidates[previewedCandidateIndex] and lastTableData then
         showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
         EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+    elseif EngineCore.premoveEnabled and EngineCore.ponderEnabled and EngineCore.premove.move and (EngineCore.premove.tableData or lastTableData) then
+        hideBoardEffects()
+        EngineCore.refreshPremoveArrow()
     else
         hideBoardEffects()
     end
@@ -16167,6 +16592,9 @@ MobileSupport.highlightButton.Activated:Connect(function()
     if lastCandidates[previewedCandidateIndex] and lastTableData then
         showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
         EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+    elseif EngineCore.premoveEnabled and EngineCore.ponderEnabled and EngineCore.premove.move and (EngineCore.premove.tableData or lastTableData) then
+        hideBoardEffects()
+        EngineCore.refreshPremoveArrow()
     else
         hideBoardEffects()
     end
@@ -16178,6 +16606,9 @@ MobileSupport.arrowButton.Activated:Connect(function()
     if lastCandidates[previewedCandidateIndex] and lastTableData then
         showMoveEffects(lastTableData, lastCandidates[previewedCandidateIndex].move)
         EngineCore.showRankedMoveArrows(lastTableData, lastCandidates)
+    elseif EngineCore.premoveEnabled and EngineCore.ponderEnabled and EngineCore.premove.move and (EngineCore.premove.tableData or lastTableData) then
+        hideBoardEffects()
+        EngineCore.refreshPremoveArrow()
     else
         hideBoardEffects()
     end
@@ -16420,6 +16851,7 @@ task.spawn(function()
                     end
 
                     if aiObserve and tableData then
+                        lastTableData = tableData
                         local observedTurn = BoardTracker.getSideToMove(selectedSide)
                         local positionKey = EngineCore.positionKey(tableData, board, observedTurn)
 
@@ -16480,7 +16912,7 @@ setEvaluationBar(0)
 setMenuVisible(true)
 
 print(
-    "[Claude 6 Gemini Edition Chess Club] Initialized successfully —",
+    "[Claude 7 Beast Edition Chess Club] Initialized successfully —",
     "Engine:", Claude1.NAME .. " v" .. Claude1.VERSION,
     "| Mode:", engineMode,
     "| Style:", EngineCore.enginePreference,
